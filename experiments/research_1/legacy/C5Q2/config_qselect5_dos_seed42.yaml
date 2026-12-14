@@ -1,0 +1,55 @@
+schema_version: 2
+mode: formal_gpu
+experiment: gpu_c5q2_dos_seed42_five_candidate_q_selection
+
+inputs:
+  cache_file: "C:/Users/zr/Desktop/硕士论文/研究内容一/G1/formal/dos_seed42/cache/dos_seed42_full.npz"
+  cache_file_sha256: "2920ef3fe1677556e6d87f5ae2fe52458d020c6e881137b1d930c29e8639596c"
+  preprocessor: "C:/Users/zr/Desktop/硕士论文/研究内容一/G1/formal/dos_seed42/artifacts/preprocessor.joblib"
+  preprocessor_sha256: "0852553d442b1a1f7adfa946d4a881df2e899543e19ca5656f4cee6d0fabcd8e"
+  gpu_c4_metrics: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C4/formal/dos_seed42/artifacts/gpu_c4_metrics.json"
+  gpu_c4_metrics_sha256: "7d2d8cb37b7f604e49dfc69921be5f65efc7b68e59312989dcb88941a71056b4"
+  gpu_c4_state_dict: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C4/formal/dos_seed42/artifacts/gpu_c4_state_dict.pt"
+  gpu_c4_state_dict_sha256: "5a075107fe62f60b30e8afd25f3ecb3947173ffb5b9ebf4ceeb9108b2bf311e5"
+
+protocol:
+  outer_unknown_family: DoS
+  seed: 42
+  split_column: "DoS|seed=42"
+  known_families: [Normal, DDoS, PortScan, "Brute Force"]
+  set_caps_per_family: null
+  unknown_probe_cap: null
+
+device:
+  required: cuda
+  expected_name_contains: "RTX 4060 or A100"
+  mixed_precision: false
+
+support_domain:
+  distance: euclidean
+  center_normalization: l2
+  quantile_method: higher
+  working_points: [0.95, 0.96, 0.97, 0.98, 0.99]
+  candidate_class: classifier_argmax
+
+selection:
+  rule: minimum_feasible_working_point
+  minimum_known_retention_rate: 0.95
+  maximum_normal_false_rejection_rate: 0.03
+
+baselines:
+  class_adaptive_radius: true
+  global_radius: true
+
+inference:
+  batch_size: 512
+
+expected:
+  train_rows: 1801722
+  validation_rows: 386086
+  test_rows: 386081
+  unknown_probe_rows: 252661
+  feature_count: 78
+
+outputs:
+  root: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C5Q2/formal/dos_seed42"

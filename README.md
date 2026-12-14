@@ -12,7 +12,22 @@
 
 数据集、模型权重和实验生成结果使用本地或服务器目录，分别对应 `data/`、`checkpoints/` 和 `outputs/`。论文、专利、参考文献和历史实验继续由外层论文项目管理。
 
-已有实验脚本和结果保存在外层论文项目的 `研究内容一/`。
+历史实验脚本和结果保存在外层论文项目的 `研究内容一/`。重跑 C4 和 C5Q2 所需的源码和配置位于 `experiments/research_1/legacy/`。
+
+## 在 A100 上重跑研究一
+
+把 `experiments/research_1/` 和 `data/research_1/dos_seed42/` 同步到服务器代码目录下的对应位置。数据目录包含已有划分的缓存和预处理器，以及 C4 对照报告所需的 C1–C3 指标和权重。它由 Git 忽略，需要单独同步。
+
+从仓库根目录运行。以下命令使用已装有 CUDA 版 PyTorch 的虚拟环境。
+
+```bash
+source .venv/bin/activate
+python -m pip install -r experiments/research_1/requirements.txt
+python -m experiments.research_1.run --check-inputs
+python -u -m experiments.research_1.run
+```
+
+输入检查会验证八个文件的 SHA256。正式运行会训练 C4，随后使用新权重重新执行 C5Q2 校准和测试。默认结果放在 `outputs/research_1/dos_seed42_a100/`。重新运行时可以用 `--output` 指定一个新目录。
 
 ## 研究二输入预检
 
@@ -34,11 +49,11 @@ python experiments/research_2/preflight.py \
 python -m pip install -r experiments/research_2/requirements.txt
 ```
 
-下面是本地目录布局的命令。服务器上可处理目录结构相同的副本，也可以把六个输入参数换成实际文件路径。仓库中只包含代码，输入文件来自已有实验。
+以下命令使用上一步重跑后的产物。也可把六个输入参数换成已有结果对应的文件路径。
 
 ```bash
-GPU_ROOT='../研究内容一/GPU版本'
-GATE1_ROOT='../研究内容一/G1/formal/dos_seed42'
+GPU_ROOT='outputs/research_1/dos_seed42_a100/GPU版本'
+GATE1_ROOT='data/research_1/dos_seed42/G1/formal/dos_seed42'
 C5Q2_ARTIFACTS="$GPU_ROOT/C5Q2/formal/dos_seed42/artifacts"
 
 python -m experiments.research_2.run \

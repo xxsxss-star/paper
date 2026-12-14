@@ -1,0 +1,66 @@
+schema_version: 1
+mode: formal_gpu
+experiment: gpu_c4_dos_seed42_joint_formal_full
+
+inputs:
+  cache_file: "C:/Users/zr/Desktop/硕士论文/研究内容一/G1/formal/dos_seed42/cache/dos_seed42_full.npz"
+  cache_file_sha256: "2920ef3fe1677556e6d87f5ae2fe52458d020c6e881137b1d930c29e8639596c"
+  preprocessor: "C:/Users/zr/Desktop/硕士论文/研究内容一/G1/formal/dos_seed42/artifacts/preprocessor.joblib"
+  preprocessor_sha256: "0852553d442b1a1f7adfa946d4a881df2e899543e19ca5656f4cee6d0fabcd8e"
+  gpu_c1_metrics: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C1/formal/dos_seed42/gpu_c1_metrics.json"
+  gpu_c1_metrics_sha256: "98e761997448416e338640899693f7dfaadeb6195b211ab970bea656c443cc43"
+  gpu_c1_state_dict: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C1/formal/dos_seed42/ce_mlp_state_dict.pt"
+  gpu_c1_state_dict_sha256: "a5cad1b1dc020ef1b669bd979326cee3865b6354ef6a6683a7917a74c4c2ed48"
+  gpu_c2_metrics: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C2/formal/dos_seed42/artifacts/gpu_c2_metrics.json"
+  gpu_c2_metrics_sha256: "cdd0c20a701a1754f528ac5c1bce2ccc8478f7bf1830eef35717b52800c66257"
+  gpu_c2_state_dict: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C2/formal/dos_seed42/artifacts/gpu_c2_state_dict.pt"
+  gpu_c2_state_dict_sha256: "1319f3c9ef40bae6c734249bd65b9824ea5a64f6ed5c5a37a8c1bb3e2c440092"
+  gpu_c3_metrics: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C3/formal/dos_seed42/artifacts/gpu_c3_metrics.json"
+  gpu_c3_metrics_sha256: "9f413c54abdb2357e90c9415a54e7e1b153a5fb036bc4cddd281b4570bb361ae"
+  gpu_c3_state_dict: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C3/formal/dos_seed42/artifacts/gpu_c3_state_dict.pt"
+  gpu_c3_state_dict_sha256: "5a6b9a136f517ddbdca16d9e862c5164df50d11039cb0eef6a2dfbe1d15033bc"
+
+protocol:
+  outer_unknown_family: DoS
+  seed: 42
+  split_column: "DoS|seed=42"
+  known_families: [Normal, DDoS, PortScan, "Brute Force"]
+  set_caps_per_family: null
+  unknown_probe_cap: null
+
+device:
+  required: cuda
+  expected_name_contains: "RTX 4060 or A100"
+  mixed_precision: false
+
+class_balanced:
+  beta: 0.9999
+  formula: effective_number
+  normalization: arithmetic_mean_one
+
+loss:
+  class_balanced_ce_weight: 1.0
+  supcon_weight: 0.1
+  temperature: 0.07
+  views: 2
+
+training:
+  batch_size: 512
+  epochs: 20
+  early_stopping_patience: 3
+  learning_rate: 0.001
+  weight_decay: 0.0001
+
+representation:
+  embedding_dim: 64
+  silhouette_cap_per_class: 2500
+
+expected:
+  train_rows: 1801722
+  validation_rows: 386086
+  test_rows: 386081
+  unknown_probe_rows: 252661
+  feature_count: 78
+
+outputs:
+  root: "C:/Users/zr/Desktop/硕士论文/研究内容一/GPU版本/C4/formal/dos_seed42"
