@@ -3,6 +3,7 @@
 import argparse
 import json
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -105,6 +106,63 @@ def split_normal(values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return train, validation, test
 
 
+def calibrate_thresholds(
+    scores: dict[str, np.ndarray], budget: float,
+) -> tuple[dict[str, float], dict[str, float]]:
+    thresholds = {method: threshold_at_budget(values, budget) for method, values in scores.items()}
+    validation_fpr = {
+        method: float((values > thresholds[method]).mean()) for method, values in scores.items()
+    }
+    return thresholds, validation_fpr
+
+
+def evaluate_test(
+    values: np.ndarray, labels: np.ndarray, attack_labels: list[str], test_normal: np.ndarray,
+    score: Callable[[np.ndarray], dict[str, np.ndarray]],
+    thresholds: dict[str, float], validation_fpr: dict[str, float],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    print("Thresholds locked; scoring held-out traffic by class", flush=True)
+    class_rows = []
+
+    def add_class(label: str, is_normal: bool, samples: np.ndarray) -> None:
+        print(f"Scoring {label}: {len(samples):,} rows", flush=True)
+        scores = score(samples)
+        for method, threshold in thresholds.items():
+            class_rows.append(class_result(method, label, is_normal, scores[method] > threshold))
+
+    add_class("Normal", True, test_normal)
+    for label in attack_labels:
+        add_class(label, False, values[labels == label])
+    overall_rows = [
+        overall_result(method, [row for row in class_rows if row["method"] == method],
+                       threshold, validation_fpr[method])
+        for method, threshold in thresholds.items()
+    ]
+    return pd.DataFrame(class_rows), pd.DataFrame(overall_rows)
+
+
+def save_results(
+    output: Path, per_class: pd.DataFrame, overall: pd.DataFrame, report: dict,
+    checkpoints: dict[str, dict],
+) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{output.name}-", dir=output.parent) as directory:
+        staging = Path(directory)
+        per_class.to_csv(staging / "by_attack_type.csv", index=False)
+        overall.to_csv(staging / "overall.csv", index=False)
+        (staging / "report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        for filename, checkpoint in checkpoints.items():
+            torch.save(checkpoint, staging / filename)
+        staging.rename(output)
+
+    columns = ["method", "normal_false_positive_rate", "attack_detection_rate",
+               "macro_attack_detection_rate", "f1"]
+    print(overall[columns].to_string(index=False, float_format=lambda value: f"{value:.2%}"))
+    print(f"Finished: {output}", flush=True)
+
+
 def run(args: argparse.Namespace, *, align_loss_to_score: bool = False) -> None:
     output = args.output.resolve()
     if output.exists():
@@ -158,35 +216,17 @@ def run(args: argparse.Namespace, *, align_loss_to_score: bool = False) -> None:
         name: scales[name].score(errors[calibration]) for name, errors in val_errors.items()
     }
     calibration_scores = {method: valid_scores[name][method] for method, name in model_for_method.items()}
-    thresholds = {
-        method: threshold_at_budget(scores, args.false_positive_budget)
-        for method, scores in calibration_scores.items()
-    }
-    validation_fpr = {
-        method: float((scores > thresholds[method]).mean())
-        for method, scores in calibration_scores.items()
-    }
+    thresholds, validation_fpr = calibrate_thresholds(calibration_scores, args.false_positive_budget)
 
-    print("Thresholds locked; scoring held-out traffic by class", flush=True)
-    class_rows = []
-    for label in ("Normal", *attack_labels):
-        is_normal = label == "Normal"
-        samples = test_normal if is_normal else values[labels == label]
-        print(f"Scoring {label}: {len(samples):,} rows", flush=True)
+    def score_test(samples: np.ndarray) -> dict[str, np.ndarray]:
         test_scores = {
             name: scales[name].score(errors) for name, errors in reconstruct(samples).items()
         }
-        for method, name in model_for_method.items():
-            flags = test_scores[name][method] > thresholds[method]
-            class_rows.append(class_result(method, label, is_normal, flags))
+        return {method: test_scores[name][method] for method, name in model_for_method.items()}
 
-    overall_rows = [
-        overall_result(method, [row for row in class_rows if row["method"] == method],
-                       threshold, validation_fpr[method])
-        for method, threshold in thresholds.items()
-    ]
-    per_class = pd.DataFrame(class_rows)
-    overall = pd.DataFrame(overall_rows)
+    per_class, overall = evaluate_test(
+        values, labels, attack_labels, test_normal, score_test, thresholds, validation_fpr,
+    )
     calibration_by_model = {
         name: {
             "per_feature_error_scale": scale.feature.tolist(),
@@ -232,46 +272,28 @@ def run(args: argparse.Namespace, *, align_loss_to_score: bool = False) -> None:
         for table in (per_class, overall):
             table.insert(1, "training_model", table["method"].map(model_for_method))
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=f".{output.name}-", dir=output.parent) as directory:
-        staging = Path(directory)
-        per_class.to_csv(staging / "by_attack_type.csv", index=False)
-        overall.to_csv(staging / "overall.csv", index=False)
-        (staging / "report.json").write_text(
-            json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
-        )
-        for name, model in models.items():
-            model_methods = [method for method, source in model_for_method.items() if source == name]
-            filename = f"b_model_{name}.pt" if align_loss_to_score else "b_model.pt"
-            torch.save({
-                "model": {key: tensor.detach().cpu() for key, tensor in model.state_dict().items()},
-                "features": FEATURES,
-                "loss_features": [FEATURES[column] for column in loss_columns[name]],
-                "feature_mean": scaling.mean.tolist(),
-                "feature_scale": scaling.scale.tolist(),
-                "false_positive_budget": args.false_positive_budget,
-                "reference_percentile": 0.95,
-                **calibration_by_model[name],
-                "thresholds": {method: thresholds[method] for method in model_methods},
-                "validation_fpr": {method: validation_fpr[method] for method in model_methods},
-            }, staging / filename)
-        staging.rename(output)
-
-    columns = ["method", "normal_false_positive_rate", "attack_detection_rate",
-               "macro_attack_detection_rate", "f1"]
-    print(overall[columns].to_string(index=False, float_format=lambda value: f"{value:.2%}"))
-    print(f"Finished: {output}", flush=True)
+    checkpoints = {}
+    for name, model in models.items():
+        model_methods = [method for method, source in model_for_method.items() if source == name]
+        filename = f"b_model_{name}.pt" if align_loss_to_score else "b_model.pt"
+        checkpoints[filename] = {
+            "model": {key: tensor.detach().cpu() for key, tensor in model.state_dict().items()},
+            "features": FEATURES,
+            "loss_features": [FEATURES[column] for column in loss_columns[name]],
+            "feature_mean": scaling.mean.tolist(),
+            "feature_scale": scaling.scale.tolist(),
+            "false_positive_budget": args.false_positive_budget,
+            "reference_percentile": 0.95,
+            **calibration_by_model[name],
+            "thresholds": {method: thresholds[method] for method in model_methods},
+            "validation_fpr": {method: validation_fpr[method] for method in model_methods},
+        }
+    save_results(output, per_class, overall, report, checkpoints)
 
 
-def main(*, align_loss_to_score: bool = False) -> None:
-    description = (
-        "Compare four scores using matching 4- and 12-feature training losses."
-        if align_loss_to_score else __doc__
-    )
+def parse_args(description: str, output_name: str) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--csv-dir", type=Path, default=Path("data/cicids2017_full/csv"))
-    output_name = ("cicids2017_full_aligned_training_fpr01" if align_loss_to_score
-                   else "cicids2017_full_four_scores_fpr01")
     parser.add_argument("--output", type=Path, default=Path("outputs/research_2") / output_name)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=10)
@@ -282,6 +304,17 @@ def main(*, align_loss_to_score: bool = False) -> None:
         parser.error("Epochs and batch size must be positive; seed must be nonnegative.")
     if not 0 <= args.false_positive_budget < 1:
         parser.error("The validation false-positive budget must be in [0, 1).")
+    return args
+
+
+def main(*, align_loss_to_score: bool = False) -> None:
+    description = (
+        "Compare four scores using matching 4- and 12-feature training losses."
+        if align_loss_to_score else __doc__
+    )
+    output_name = ("cicids2017_full_aligned_training_fpr01" if align_loss_to_score
+                   else "cicids2017_full_four_scores_fpr01")
+    args = parse_args(description, output_name)
     run(args, align_loss_to_score=align_loss_to_score)
 
 

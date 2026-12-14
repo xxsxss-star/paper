@@ -110,9 +110,10 @@ def squared_errors(
 def raw_scores(
     models: dict[str, nn.Module], values: np.ndarray,
     device: torch.device, batch_size: int,
+    *, include_mse: bool = False,
 ) -> dict[str, np.ndarray]:
     ordinary = squared_errors(models["B"], values, slice(None), slice(None), device, batch_size)
-    return {
+    scores = {
         "B_forward": ordinary[:, FORWARD_TARGETS].mean(axis=1),
         "B_backward": ordinary[:, BACKWARD_TARGETS].mean(axis=1),
         "C": squared_errors(
@@ -122,6 +123,9 @@ def raw_scores(
             models["D"], values, BACKWARD, FORWARD_TARGETS, device, batch_size
         ).mean(axis=1),
     }
+    if include_mse:
+        scores["MSE"] = ordinary.mean(axis=1)
+    return scores
 
 
 def fusion_scales(reference_scores: dict[str, np.ndarray]) -> dict[str, float]:
