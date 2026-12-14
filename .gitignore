@@ -1,0 +1,32 @@
+# Python environments and caches
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local configuration
+.env
+.env.*
+!.env.example
+configs/**/*.local.yaml
+configs/**/*.local.yml
+.DS_Store
+
+# Datasets and generated experiment files
+/data/
+/outputs/
+/checkpoints/
+*.pcap
+*.pcapng
+*.npz
+*.npy
+*.joblib
+*.pt
+*.pth
+*.log
+
+# Thesis and reference documents
+*.docx
+*.pdf
