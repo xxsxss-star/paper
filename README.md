@@ -86,3 +86,5 @@ python -m experiments.research_2.run \
 ## CICIDS2017 全量测试的四种评分
 
 训练一个共享自编码器，对全部攻击类别和留出的正常测试流量比较全特征 MSE、B_original、B_4、B_12。输出包含逐类别结果和总体二分类结果。[A100 运行命令](experiments/research_2/full_dataset_scoring/README.md)
+
+也可以在相同划分上分别训练 12 项损失模型和 4 项损失模型，验证按评分维度调整训练损失的效果。[两模型对照与 A100 运行命令](experiments/research_2/aligned_training/README.md)

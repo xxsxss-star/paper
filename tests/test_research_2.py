@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -8,6 +9,7 @@ from experiments.research_2.review import (
     BACKWARD_TARGETS,
     FORWARD,
     comparison_scores,
+    fit_reconstruction,
     squared_errors,
     threshold_at_budget,
 )
@@ -15,6 +17,28 @@ from experiments.research_2.run import summarize
 
 
 class ResearchTwoTests(unittest.TestCase):
+    def test_four_feature_loss_updates_only_selected_output_rows(self):
+        values = np.ones((2, 12), dtype=np.float32)
+        columns = (0, 1, 6, 7)
+        initial = {}
+
+        class InspectingAdam(torch.optim.Adam):
+            def __init__(self, params, **kwargs):
+                parameters = list(params)
+                initial["output_bias"] = parameters[-1].detach().clone()
+                super().__init__(parameters, **kwargs)
+
+        with patch("experiments.research_2.review.torch.optim.Adam", InspectingAdam):
+            model = fit_reconstruction(
+                values, slice(None), slice(None), torch.device("cpu"),
+                epochs=1, batch_size=2, seed=42, loss_columns=columns,
+            )
+
+        output_bias = model[-1].bias.detach()
+        other = sorted(set(range(12)) - set(columns))
+        torch.testing.assert_close(output_bias[other], initial["output_bias"][other], rtol=0, atol=0)
+        self.assertTrue(torch.all(output_bias[list(columns)] != initial["output_bias"][list(columns)]))
+
     def test_masked_reverse_predictor_receives_only_forward_values(self):
         class ForwardOnly(nn.Module):
             def forward(self, values):

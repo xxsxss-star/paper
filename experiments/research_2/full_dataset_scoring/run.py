@@ -16,7 +16,9 @@ from experiments.research_2.full_dataset_scoring.scoring import (
 )
 from experiments.research_2.review import (
     BACKWARD_FEATURES,
+    BACKWARD_TARGETS,
     FORWARD_FEATURES,
+    FORWARD_TARGETS,
     FeatureScaling,
     fit_reconstruction,
     squared_errors,
@@ -25,6 +27,10 @@ from experiments.research_2.review import (
 
 
 FEATURES = list(FORWARD_FEATURES + BACKWARD_FEATURES)
+METHODS = ("MSE", "B_original", "B_4", "B_12")
+VOLUME_COLUMNS = tuple(range(*FORWARD_TARGETS.indices(len(FEATURES)))) + tuple(
+    range(*BACKWARD_TARGETS.indices(len(FEATURES)))
+)
 EXPECTED_CSV_NAMES = {
     "monday-workinghours.pcap_iscx.csv",
     "tuesday-workinghours.pcap_iscx.csv",
@@ -99,7 +105,7 @@ def split_normal(values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return train, validation, test
 
 
-def run(args: argparse.Namespace) -> None:
+def run(args: argparse.Namespace, *, align_loss_to_score: bool = False) -> None:
     output = args.output.resolve()
     if output.exists():
         raise FileExistsError(f"Choose a fresh output directory: {output}")
@@ -118,24 +124,40 @@ def run(args: argparse.Namespace) -> None:
     device = torch.device("cuda")
     all_features = slice(None)
     scaling = FeatureScaling.fit(train)
-    print(f"Training one autoencoder on {torch.cuda.get_device_name(device)}", flush=True)
-    model = fit_reconstruction(
-        scaling.transform(train), all_features, all_features, device,
-        args.epochs, args.batch_size, args.seed,
-    )
+    scaled_train = scaling.transform(train)
+    loss_columns = {"all_12": tuple(range(len(FEATURES)))}
+    model_for_method = dict.fromkeys(METHODS, "all_12")
+    if align_loss_to_score:
+        loss_columns["volume_4"] = VOLUME_COLUMNS
+        model_for_method.update(B_original="volume_4", B_4="volume_4")
 
-    def reconstruct(samples: np.ndarray) -> np.ndarray:
-        return squared_errors(
-            model, scaling.transform(samples), all_features, all_features,
-            device, args.batch_size,
+    models = {}
+    for name, columns in loss_columns.items():
+        print(f"Training {name} on {torch.cuda.get_device_name(device)} "
+              f"with {len(columns)} loss features", flush=True)
+        models[name] = fit_reconstruction(
+            scaled_train, all_features, all_features, device,
+            args.epochs, args.batch_size, args.seed,
+            loss_columns=columns if name == "volume_4" else None,
         )
+    del scaled_train
+
+    def reconstruct(samples: np.ndarray) -> dict[str, np.ndarray]:
+        scaled = scaling.transform(samples)
+        return {
+            name: squared_errors(model, scaled, all_features, all_features, device, args.batch_size)
+            for name, model in models.items()
+        }
 
     print("Calibrating on normal validation traffic", flush=True)
     val_errors = reconstruct(validation)
     order = np.random.default_rng(args.seed).permutation(len(validation))
     reference, calibration = np.split(order, [len(order) // 2])
-    scales = ScoreScales.fit(val_errors[reference])
-    calibration_scores = scales.score(val_errors[calibration])
+    scales = {name: ScoreScales.fit(errors[reference]) for name, errors in val_errors.items()}
+    valid_scores = {
+        name: scales[name].score(errors[calibration]) for name, errors in val_errors.items()
+    }
+    calibration_scores = {method: valid_scores[name][method] for method, name in model_for_method.items()}
     thresholds = {
         method: threshold_at_budget(scores, args.false_positive_budget)
         for method, scores in calibration_scores.items()
@@ -151,8 +173,11 @@ def run(args: argparse.Namespace) -> None:
         is_normal = label == "Normal"
         samples = test_normal if is_normal else values[labels == label]
         print(f"Scoring {label}: {len(samples):,} rows", flush=True)
-        for method, scores in scales.score(reconstruct(samples)).items():
-            flags = scores > thresholds[method]
+        test_scores = {
+            name: scales[name].score(errors) for name, errors in reconstruct(samples).items()
+        }
+        for method, name in model_for_method.items():
+            flags = test_scores[name][method] > thresholds[method]
             class_rows.append(class_result(method, label, is_normal, flags))
 
     overall_rows = [
@@ -162,6 +187,13 @@ def run(args: argparse.Namespace) -> None:
     ]
     per_class = pd.DataFrame(class_rows)
     overall = pd.DataFrame(overall_rows)
+    calibration_by_model = {
+        name: {
+            "per_feature_error_scale": scale.feature.tolist(),
+            "original_direction_scales": [scale.original_forward, scale.original_backward],
+        }
+        for name, scale in scales.items()
+    }
     report = {
         "csv_dir": str(args.csv_dir.resolve()),
         "features": FEATURES,
@@ -174,7 +206,14 @@ def run(args: argparse.Namespace) -> None:
             "test_rows": len(test_normal),
         },
         "training": {
-            "objective": "mean_squared_error_over_all_12_features",
+            "objective": (
+                "mean_squared_error_over_selected_reconstruction_features" if align_loss_to_score
+                else "mean_squared_error_over_all_12_features"
+            ),
+            "models": {
+                name: {"loss_features": [FEATURES[column] for column in columns]}
+                for name, columns in loss_columns.items()
+            },
             "seed": args.seed, "epochs": args.epochs, "batch_size": args.batch_size,
             "device": torch.cuda.get_device_name(device), "torch_version": str(torch.__version__),
             "numpy_version": np.__version__, "pandas_version": pd.__version__,
@@ -182,12 +221,17 @@ def run(args: argparse.Namespace) -> None:
         "scoring": {
             "false_positive_budget": args.false_positive_budget,
             "reference_percentile": 0.95,
-            "per_feature_error_scale": scales.feature.tolist(),
-            "original_direction_scales": [scales.original_forward, scales.original_backward],
+            "method_to_model": model_for_method,
+            **({"scales_by_model": calibration_by_model} if align_loss_to_score
+               else calibration_by_model["all_12"]),
             "thresholds": thresholds,
             "validation_fpr": validation_fpr,
         },
     }
+    if align_loss_to_score:
+        for table in (per_class, overall):
+            table.insert(1, "training_model", table["method"].map(model_for_method))
+
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{output.name}-", dir=output.parent) as directory:
         staging = Path(directory)
@@ -196,13 +240,21 @@ def run(args: argparse.Namespace) -> None:
         (staging / "report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
-        torch.save({
-            "model": {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()},
-            "features": FEATURES,
-            "feature_mean": scaling.mean.tolist(),
-            "feature_scale": scaling.scale.tolist(),
-            **report["scoring"],
-        }, staging / "b_model.pt")
+        for name, model in models.items():
+            model_methods = [method for method, source in model_for_method.items() if source == name]
+            filename = f"b_model_{name}.pt" if align_loss_to_score else "b_model.pt"
+            torch.save({
+                "model": {key: tensor.detach().cpu() for key, tensor in model.state_dict().items()},
+                "features": FEATURES,
+                "loss_features": [FEATURES[column] for column in loss_columns[name]],
+                "feature_mean": scaling.mean.tolist(),
+                "feature_scale": scaling.scale.tolist(),
+                "false_positive_budget": args.false_positive_budget,
+                "reference_percentile": 0.95,
+                **calibration_by_model[name],
+                "thresholds": {method: thresholds[method] for method in model_methods},
+                "validation_fpr": {method: validation_fpr[method] for method in model_methods},
+            }, staging / filename)
         staging.rename(output)
 
     columns = ["method", "normal_false_positive_rate", "attack_detection_rate",
@@ -211,11 +263,16 @@ def run(args: argparse.Namespace) -> None:
     print(f"Finished: {output}", flush=True)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(*, align_loss_to_score: bool = False) -> None:
+    description = (
+        "Compare four scores using matching 4- and 12-feature training losses."
+        if align_loss_to_score else __doc__
+    )
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--csv-dir", type=Path, default=Path("data/cicids2017_full/csv"))
-    parser.add_argument("--output", type=Path,
-                        default=Path("outputs/research_2/cicids2017_full_four_scores_fpr01"))
+    output_name = ("cicids2017_full_aligned_training_fpr01" if align_loss_to_score
+                   else "cicids2017_full_four_scores_fpr01")
+    parser.add_argument("--output", type=Path, default=Path("outputs/research_2") / output_name)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=2048)
@@ -225,7 +282,7 @@ def main() -> None:
         parser.error("Epochs and batch size must be positive; seed must be nonnegative.")
     if not 0 <= args.false_positive_budget < 1:
         parser.error("The validation false-positive budget must be in [0, 1).")
-    run(args)
+    run(args, align_loss_to_score=align_loss_to_score)
 
 
 if __name__ == "__main__":

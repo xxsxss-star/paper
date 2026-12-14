@@ -50,13 +50,24 @@ def log_features(values: np.ndarray) -> np.ndarray:
 def fit_reconstruction(
     values: np.ndarray, inputs: slice, targets: slice, device: torch.device,
     epochs: int, batch_size: int, seed: int,
+    *, loss_columns: tuple[int, ...] | None = None,
 ) -> nn.Module:
+    """Train the configured reconstruction, optionally restricting the output loss."""
+    target_count = values[:, targets].shape[1]
+    loss_indices = None
+    if loss_columns is not None:
+        if not loss_columns or len(set(loss_columns)) != len(loss_columns) or any(
+            not 0 <= column < target_count for column in loss_columns
+        ):
+            raise ValueError("Loss columns must be unique indices in the reconstruction output.")
+        loss_indices = torch.tensor(loss_columns, dtype=torch.long, device=device)
+
     torch.manual_seed(seed)
     model = nn.Sequential(
         nn.Linear(values[:, inputs].shape[1], 64), nn.ReLU(),
         nn.Linear(64, 4), nn.ReLU(),
         nn.Linear(4, 64), nn.ReLU(),
-        nn.Linear(64, values[:, targets].shape[1]),
+        nn.Linear(64, target_count),
     ).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     loader = DataLoader(
@@ -68,7 +79,12 @@ def fit_reconstruction(
         for batch in loader:
             batch = batch.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
-            loss = nn.functional.mse_loss(model(batch[:, inputs]), batch[:, targets])
+            output = model(batch[:, inputs])
+            expected = batch[:, targets]
+            if loss_indices is not None:
+                output = output.index_select(1, loss_indices)
+                expected = expected.index_select(1, loss_indices)
+            loss = nn.functional.mse_loss(output, expected)
             loss.backward()
             optimizer.step()
         if not torch.isfinite(loss).item():
