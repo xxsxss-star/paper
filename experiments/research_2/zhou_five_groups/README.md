@@ -29,3 +29,16 @@ python -u -m experiments.research_2.zhou_five_groups.run \
 | `split_manifest.npz` | 本轮实际读取的训练、验证和测试记录 |
 
 和原来使用论文报警规则的结果比较时，打开原目录 `zhou_cicids2017_seed42/overall.csv`，取其中的 `grouped_ae` 行，与新目录的 `zhou_five_groups` 比较。
+
+## 比较按包数跳过包间隔组
+
+训练完成后，在原环境下运行以下命令。程序读取五组实验的 `models.pt` 和 `split_manifest.npz`，复用原权重、Min-Max 参数、各组约登阈值及正常训练误差参考。验证和测试各做一次组内推理，两种方法使用同一份组分数。
+
+```bash
+python -u -m experiments.research_2.zhou_five_groups.compare_availability \
+  --run-dir outputs/research_2/zhou_five_groups_seed42
+```
+
+`zhou_five_groups` 用固定五组。`zhou_five_groups_skip_iat` 在某个方向原始包数不足 2 时，将该方向的包间隔组权重置为 0，其余组权重除以剩余权重之和。正向其他、反向其他和整流公共组每次都参加。两种方法都在总异常分高于总正常分时报警。
+
+默认写到 `outputs/research_2/zhou_five_groups_seed42_iat_availability`。`overall.csv` 并排记录总体指标，`by_attack_type.csv` 记录各攻击类别结果，`report.json` 按正反向时间组是否可用统计样本数和检出、误报数。CSV 搬过位置时可传 `--csv-dir`，重跑可用 `--output` 指定新目录。

@@ -17,7 +17,7 @@ import torch
 from ..zhou_reproduction.data import Flows
 from ..zhou_reproduction.features import BASELINE_COLUMNS
 from ..zhou_reproduction.model import make_autoencoder, reconstruction_errors
-from . import run as experiment
+from . import compare_availability, run as experiment
 
 
 class FiveGroupChecks(unittest.TestCase):
@@ -25,6 +25,27 @@ class FiveGroupChecks(unittest.TestCase):
         groups = experiment.FEATURE_GROUPS
         self.assertEqual([len(cols) for cols in groups.values()], [20, 18, 5, 5, 31])
         self.assertEqual(Counter(col for cols in groups.values() for col in cols), Counter(BASELINE_COLUMNS))
+
+    def test_iat_fusion_keeps_only_intervals_supported_by_packet_counts(self) -> None:
+        raw = np.zeros((4, len(BASELINE_COLUMNS)), dtype=np.float32)
+        raw[:, BASELINE_COLUMNS.index("Total Fwd Packets")] = [0, 2, 1, 3]
+        raw[:, BASELINE_COLUMNS.index("Total Backward Packets")] = [1, 1, 2, 2]
+        patterns = compare_availability.availability_patterns(raw)
+        for mask, row in zip(patterns.values(), range(4)):
+            np.testing.assert_array_equal(np.flatnonzero(mask), [row])
+
+        scores = {name: np.full(4, .25) for name in experiment.FEATURE_GROUPS}
+        scores["forward_iat"].fill(1.0)
+        scores["backward_iat"].fill(.9)
+        weights = dict(zip(experiment.FEATURE_GROUPS, (.1, .2, .3, .15, .25)))
+        result = compare_availability.fusion_margins(scores, weights, patterns)
+        fixed = result[experiment.METHOD]
+        gated = result[compare_availability.AVAILABILITY_METHOD]
+        common = .55 * .25
+        expected_abnormal = [.25, (common + .3) / .85, (common + .15 * .9) / .7, common + .3 + .15 * .9]
+        np.testing.assert_allclose(gated, 2 * np.array(expected_abnormal) - 1)
+        self.assertEqual(gated[-1], fixed[-1])
+        np.testing.assert_array_equal(gated > 0, [False, True, False, True])
 
     def test_saved_split_scaler_and_fusion_without_training(self) -> None:
         samples = np.array([0, .1, .2, .3, .05, .6, .1, .8, .02, .55, .15, .95], dtype=np.float32)
@@ -39,7 +60,7 @@ class FiveGroupChecks(unittest.TestCase):
 
         def zero_model(values, _device, epochs, batch_size, learning_rate, seed):
             self.assertEqual((epochs, batch_size, learning_rate, seed), (10, 4, .001, 42))
-            np.testing.assert_allclose(values[:, 0], 2 * samples[splits["train"]])
+            np.testing.assert_allclose(values[:, 0], 4 * samples[splits["train"]])
             model = make_autoencoder(values.shape[1])
             with torch.no_grad():
                 for parameter in model.parameters():
@@ -55,7 +76,7 @@ class FiveGroupChecks(unittest.TestCase):
             source.mkdir()
             report = {
                 "baseline_columns": list(BASELINE_COLUMNS), "csv_root": str(root),
-                "minmax_scale": [2.] * width, "minmax_offset": [0.] * width,
+                "minmax_scale": [4.] * width, "minmax_offset": [0.] * width,
                 "training": {"seed": 42, "epochs": 10, "batch_size": 4, "learning_rate": .001},
                 "source_files": files,
                 "split_by_label": {name: dict(Counter(labels[rows].tolist())) for name, rows in splits.items()},
@@ -81,6 +102,21 @@ class FiveGroupChecks(unittest.TestCase):
             with np.load(output / "split_manifest.npz") as manifest:
                 for name, rows in splits.items():
                     np.testing.assert_array_equal(manifest[name], coords[rows])
+
+            originals = {path.name: path.read_bytes() for path in output.iterdir()}
+            compare_args = argparse.Namespace(run_dir=output, csv_dir=None, output=None, device="cpu")
+            with patch.object(compare_availability, "read_flows", return_value=flows):
+                compare_availability.run(compare_args)
+            comparison = output.with_name("five_iat_availability")
+            with (comparison / "overall.csv").open(newline="") as stream:
+                fixed, available = list(csv.DictReader(stream))
+            self.assertEqual(fixed, result)
+            self.assertEqual(available["method"], compare_availability.AVAILABILITY_METHOD)
+            self.assertEqual(available["threshold"], "0.0")
+            comparison_report = json.loads((comparison / "report.json").read_text(encoding="utf-8"))
+            pattern = comparison_report["by_iat_availability"]["test"]["neither_iat"]
+            self.assertEqual((pattern["normal_rows"], pattern["attack_rows"]), (2, 2))
+            self.assertEqual({path.name: path.read_bytes() for path in output.iterdir()}, originals)
 
 
 if __name__ == "__main__":
