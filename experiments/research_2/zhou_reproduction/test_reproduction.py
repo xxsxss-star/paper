@@ -1,6 +1,7 @@
 """Contract checks using synthetic rows and score arrays."""
 
 import argparse
+from collections import Counter
 from contextlib import redirect_stdout
 import csv
 from io import StringIO
@@ -13,10 +14,11 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from .data import CSV_FILES, read_flows, scale_splits, split_rows
+from .data import CSV_FILES, Flows, read_flows, scale_splits, split_rows
 from .features import BASELINE_COLUMNS, METADATA_COLUMNS, POOLS
 from .model import make_autoencoder, reconstruction_errors
-from .run import feature_groups, run
+from .recalibrate import recalibrate, restore_splits
+from .run import BASELINE, GROUPED, feature_groups, run
 from .scoring import OperatingPoint, abnormal_score, fuse, select_candidates, validation_point
 
 
@@ -144,6 +146,82 @@ class ReproductionChecks(unittest.TestCase):
                 self.assertEqual({row["method"] for row in csv.DictReader(f)}, {"single_ae", "grouped_ae"})
             with np.load(args.output / "split_manifest.npz") as manifest:
                 self.assertEqual(manifest["test"].shape, (12, 2))
+            checkpoint = torch.load(args.output / "models.pt", map_location="cpu", weights_only=True)
+            self.assertEqual(checkpoint["report"]["split_by_label"], report["split_by_label"])
+
+    def test_calibrate_only_final_thresholds_from_saved_validation_rows(self):
+        # Zero-output AEs with a saved x -> 2x + 1 scaler give MSE (2x + 1)^2.
+        raw = np.array([0, *range(100), 200, 98, 99, 97, 101], dtype=np.float32)
+        labels = np.array(["BENIGN"] * 101 + ["Bot", "BENIGN", "BENIGN", "Bot", "Bot"])
+        width = len(BASELINE_COLUMNS)
+        coords = np.column_stack((np.zeros(len(raw), dtype=np.uint32),
+                                  np.arange(1, len(raw) + 1, dtype=np.uint32)))
+        flows = Flows(np.repeat(raw[:, None], width, axis=1), labels, coords,
+                      [{"file": "moved/flows.csv", "file_id": 0, "sha256": "original"}])
+        splits = {"train": [0], "validation": list(range(101, 0, -1)), "test": list(range(102, 106))}
+        selected = ["forward_20", "backward_20"]
+        features = {BASELINE: list(BASELINE_COLUMNS),
+                    selected[0]: list(BASELINE_COLUMNS[:20]),
+                    selected[1]: list(BASELINE_COLUMNS[-20:])}
+        inner_thresholds = {selected[0]: 1.0, selected[1]: 9.0}
+        report = {
+            "baseline_columns": list(BASELINE_COLUMNS),
+            "minmax_scale": [2.0] * width,
+            "minmax_offset": [1.0] * width,
+            "training": {"batch_size": 32},
+            "selected_in_order": selected,
+            "eq8_weights": dict(zip(selected, (0.2, 0.3))),
+            "models": {name: {"features": columns,
+                              "validation": {"threshold": inner_thresholds.get(name, 20.0)}}
+                       for name, columns in features.items()},
+            "thresholds": {BASELINE: 20.0, GROUPED: 0.0},
+            "source_files": [{"file": "old/flows.csv", "file_id": 7, "sha256": "original"}],
+            "split_by_label": {name: dict(Counter(labels[rows].tolist())) for name, rows in splits.items()},
+        }
+        model_states = {
+            name: {key: torch.zeros_like(value)
+                   for key, value in make_autoencoder(len(columns)).state_dict().items()}
+            for name, columns in features.items()
+        }
+        reference = torch.arange(1, 206, 2, dtype=torch.float64).square()
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            source = Path(tmp) / "old_run"
+            source.mkdir()
+            report["csv_root"] = tmp
+            torch.save({"models": model_states,
+                        "sorted_normal_training_errors": {name: reference for name in selected},
+                        "report": report}, source / "models.pt")
+            manifest = source / "split_manifest.npz"
+            saved_coords = coords.copy()
+            saved_coords[:, 0] = 7
+            np.savez_compressed(manifest, **{name: saved_coords[rows] for name, rows in splits.items()})
+            (source / "overall.csv").write_text("prior results\n")
+            before = {path.name: path.read_bytes() for path in source.iterdir()}
+            np.testing.assert_array_equal(restore_splits(flows, manifest, report)["validation"],
+                                          splits["validation"])
+
+            args = argparse.Namespace(run_dir=source, output=None, csv_dir=None, device="cpu")
+            with patch(recalibrate.__module__ + ".read_flows", return_value=flows):
+                recalibrate(args)
+            output = source.with_name("old_run_fpr01")
+            self.assertEqual({path.name for path in output.iterdir()},
+                             {"overall.csv", "by_attack_type.csv", "report.json"})
+            self.assertEqual({path.name: path.read_bytes() for path in source.iterdir()}, before)
+            new_report = json.loads((output / "report.json").read_text())
+            self.assertEqual(new_report["saved_group_youden_thresholds"], inner_thresholds)
+            self.assertEqual(new_report["calibration_normal_count"], 100)
+            with (output / "overall.csv").open() as stream:
+                rows = {row["method"]: row for row in csv.DictReader(stream)}
+            self.assertAlmostEqual(float(rows[BASELINE]["threshold"]), 197 ** 2)
+            self.assertAlmostEqual(float(rows[GROUPED]["threshold"]), 0.2 * 98 / 102 + 0.3 * 97 / 101)
+            for row in rows.values():
+                self.assertEqual(float(row["validation_fpr"]), 0.01)
+                self.assertEqual(float(row["normal_false_positive_rate"]), 0.5)
+                self.assertEqual(float(row["attack_detection_rate"]), 0.5)
+
+            flows.files[0]["sha256"] = "different"
+            with self.assertRaisesRegex(ValueError, "CSV differs"):
+                restore_splits(flows, manifest, report)
 
 
 if __name__ == "__main__":

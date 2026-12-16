@@ -71,4 +71,19 @@ python -u -m experiments.research_2.zhou_reproduction.run \
 | `models.pt` | 七个模型的权重、入选模型的正常训练误差分布及报告参数 |
 | `split_manifest.npz` | 每个划分使用的文件 ID 和从 1 开始计数的解析后数据行号，文件 ID 对应报告中的文件清单 |
 
+## 用上次保存的模型追加 1% 误报率对照
+
+在仓库根目录激活原来的环境后运行。
+
+```bash
+python -u -m experiments.research_2.zhou_reproduction.recalibrate \
+  --run-dir outputs/research_2/zhou_cicids2017_seed42
+```
+
+程序加载原目录的 `models.pt` 和 `split_manifest.npz`，核对 CSV 的 SHA-256，按清单恢复样本。默认使用模型中记录的 CSV 路径。相同的 CSV 文件搬到其他位置时，附加 `--csv-dir 新目录` 即可。
+
+普通自编码器对重构误差定阈值，分组自编码器对「加权异常分 − 加权正常分」定阈值。两个方法各自用正常验证样本确定最终阈值，沿用保存的权重、特征列、归一化和分组内部的约登阈值。全程只做推理。样本的分数严格大于阈值才报警。514,091 条正常验证样本最多允许 5,140 条误报，若分数并列，实际验证误报率可能低于 1%。
+
+结果写入同级目录 `zhou_cicids2017_seed42_fpr01`。里面的 `overall.csv` 给出两个方法的验证误报率、测试误报率和检出率，`by_attack_type.csv` 给出逐攻击结果，`report.json` 记录阈值与来源。可用 `--output` 指定新的输出目录。原实验结果可以继续用于原论文规则的对照。测试误报率由测试集上的实际报警数决定。
+
 代码检查可以运行 `python -m unittest experiments.research_2.zhou_reproduction.test_reproduction`。该命令使用合成记录与固定分数。

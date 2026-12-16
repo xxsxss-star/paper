@@ -53,7 +53,7 @@ def summarize_scores(labels, predictions, scores, thresholds, validation_fpr):
     return pd.DataFrame(per_class), pd.DataFrame(overall)
 
 
-def save_results(output: Path, per_class, overall, report, checkpoint, split_manifest):
+def save_results(output: Path, per_class, overall, report, checkpoint=None, split_manifest=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{output.name}-", dir=output.parent) as temp:
         staging = Path(temp)
@@ -61,8 +61,10 @@ def save_results(output: Path, per_class, overall, report, checkpoint, split_man
         overall.to_csv(staging / "overall.csv", index=False)
         (staging / "report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        torch.save(checkpoint, staging / "models.pt")
-        np.savez_compressed(staging / "split_manifest.npz", **split_manifest)
+        if checkpoint is not None:
+            torch.save(checkpoint, staging / "models.pt")
+        if split_manifest is not None:
+            np.savez_compressed(staging / "split_manifest.npz", **split_manifest)
         staging.rename(output)
 
 
