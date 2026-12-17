@@ -1,7 +1,7 @@
 """Compare Zhou AUC fusion and FlowFuse on a saved five-group CICIDS2017 run."""
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
@@ -14,10 +14,11 @@ from ..zhou_reproduction.model import make_autoencoder, reconstruction_errors
 from ..zhou_reproduction.recalibrate import restore_splits
 from ..zhou_reproduction.run import save_results, summarize_scores
 from ..zhou_reproduction.scoring import abnormal_score, fuse, validation_point
-from .model import COUPLING_BLOCKS, MEMBER_TRAIN_FRACTION, fit_flowfuse
+from .model import COUPLING_BLOCKS, MEMBER_TRAIN_FRACTION, FittedFlowFuse, fit_flowfuse
 
 
 FLOWFUSE_METHOD = "zhou_five_groups_flowfuse"
+RAW_FLOWFUSE_METHOD = "zhou_five_groups_flowfuse_raw_errors"
 GROUP_ORDER = tuple(FEATURE_GROUPS)
 RESULT_COLUMNS = {
     "method": "method",
@@ -29,6 +30,16 @@ RESULT_COLUMNS = {
     "f1": "test F1",
     "roc_auc": "test ROC-AUC",
 }
+
+
+@dataclass(frozen=True)
+class GroupScores:
+    raw_mse: dict[str, np.ndarray]
+    zhou: dict[str, np.ndarray]
+
+    def flowfuse_input(self, method: str) -> np.ndarray:
+        scores = {FLOWFUSE_METHOD: self.zhou, RAW_FLOWFUSE_METHOD: self.raw_mse}[method]
+        return np.column_stack([scores[name] for name in GROUP_ORDER])
 
 
 def saved_group_scorer(checkpoint: dict, device: torch.device):
@@ -56,29 +67,28 @@ def saved_group_scorer(checkpoint: dict, device: torch.device):
             saved["validation"]["threshold"],
         )
 
-    def score(matrix: np.ndarray) -> dict[str, np.ndarray]:
+    def score(matrix: np.ndarray) -> GroupScores:
         # Row indexing provides a copy. Keep the original float32 operation order.
         matrix *= scale
         matrix += offset
-        return {
-            name: abnormal_score(reconstruction_errors(model, matrix, columns, device, batch_size),
-                                 reference, threshold)
-            for name, (model, columns, reference, threshold) in groups.items()
+        raw_mse = {
+            name: reconstruction_errors(model, matrix, columns, device, batch_size)
+            for name, (model, columns, _, _) in groups.items()
         }
+        zhou = {name: abnormal_score(raw_mse[name], reference, threshold)
+                for name, (_, _, reference, threshold) in groups.items()}
+        return GroupScores(raw_mse=raw_mse, zhou=zhou)
 
     return score
 
 
-def flowfuse_inputs(group_scores: dict[str, np.ndarray]) -> np.ndarray:
-    return np.column_stack([group_scores[name] for name in GROUP_ORDER])
-
-
-def fusion_scores(group_scores: dict[str, np.ndarray], weights: dict[str, float],
-                  flowfuse, batch_size: int) -> dict[str, np.ndarray]:
-    normal, abnormal = fuse(group_scores, weights)
+def fusion_scores(group_scores: GroupScores, weights: dict[str, float],
+                  flowfuse_models: dict[str, FittedFlowFuse], batch_size: int) -> dict[str, np.ndarray]:
+    normal, abnormal = fuse(group_scores.zhou, weights)
     return {
         ZHOU_METHOD: abnormal - normal,
-        FLOWFUSE_METHOD: flowfuse.score(flowfuse_inputs(group_scores), batch_size=batch_size),
+        **{name: model.score(group_scores.flowfuse_input(name), batch_size=batch_size)
+           for name, model in flowfuse_models.items()},
     }
 
 
@@ -88,7 +98,8 @@ def endpoint_fractions(scores: np.ndarray) -> dict[str, float]:
 
 def run(args: argparse.Namespace) -> None:
     source = args.run_dir.resolve()
-    output = (args.output or source.with_name(source.name + "_flowfuse")).resolve()
+    suffix = "_flowfuse_raw_vs_bounded" if args.compare_inputs else "_flowfuse"
+    output = (args.output or source.with_name(source.name + suffix)).resolve()
     if output == source or source in output.parents:
         raise ValueError("Choose a separate output directory outside the original run.")
     if output.exists():
@@ -113,20 +124,27 @@ def run(args: argparse.Namespace) -> None:
     if not flows.is_normal[train_rows].all():
         raise ValueError("The saved training split must contain only BENIGN rows.")
     print(f"Scoring {len(train_rows):,} benign training flows once with the saved AEs.", flush=True)
-    train_scores = flowfuse_inputs(group_score(flows.values[train_rows]))
+    train_scores = group_score(flows.values[train_rows])
     seed = args.seed if args.seed is not None else int(prior["training"]["seed"])
-    flowfuse = fit_flowfuse(train_scores, device=device, seed=seed, epochs=args.epochs,
-                           batch_size=args.batch_size, learning_rate=args.learning_rate,
-                           ensemble_size=args.ensemble_size)
+    flowfuse_methods = [FLOWFUSE_METHOD]
+    if args.compare_inputs:
+        flowfuse_methods.append(RAW_FLOWFUSE_METHOD)
+    flowfuse_models = {}
+    for name in flowfuse_methods:
+        print(f"Fitting {name}.", flush=True)
+        flowfuse_models[name] = fit_flowfuse(
+            train_scores.flowfuse_input(name), device=device, seed=seed, epochs=args.epochs,
+            batch_size=args.batch_size, learning_rate=args.learning_rate, ensemble_size=args.ensemble_size,
+        )
     del train_scores
 
     validation_rows = splits["validation"]
     validation_attack = ~flows.is_normal[validation_rows]
-    print(f"Scoring {len(validation_rows):,} validation flows for both methods.", flush=True)
+    print(f"Scoring {len(validation_rows):,} validation flows once with the saved AEs.", flush=True)
     validation_scores = fusion_scores(group_score(flows.values[validation_rows]), weights,
-                                      flowfuse, args.batch_size)
-    point = validation_point(validation_attack, validation_scores[FLOWFUSE_METHOD])
-    thresholds = {ZHOU_METHOD: 0.0, FLOWFUSE_METHOD: point.threshold}
+                                      flowfuse_models, args.batch_size)
+    points = {name: validation_point(validation_attack, validation_scores[name]) for name in flowfuse_methods}
+    thresholds = {ZHOU_METHOD: 0.0, **{name: point.threshold for name, point in points.items()}}
     validation_fpr = {
         name: float((scores[~validation_attack] > thresholds[name]).mean())
         for name, scores in validation_scores.items()
@@ -135,15 +153,15 @@ def run(args: argparse.Namespace) -> None:
         name: float((scores[validation_attack] > thresholds[name]).mean())
         for name, scores in validation_scores.items()
     }
-    validation_endpoints = endpoint_fractions(validation_scores[FLOWFUSE_METHOD])
+    validation_endpoints = {name: endpoint_fractions(validation_scores[name]) for name in flowfuse_methods}
     del validation_scores
-    print(f"Locked FlowFuse validation Youden threshold: {point.threshold:.8g} "
-          f"(TPR {validation_tpr[FLOWFUSE_METHOD]:.2%}, FPR {validation_fpr[FLOWFUSE_METHOD]:.2%}).",
-          flush=True)
+    for name, point in points.items():
+        print(f"Locked {name} validation Youden threshold: {point.threshold:.8g} "
+              f"(TPR {validation_tpr[name]:.2%}, FPR {validation_fpr[name]:.2%}).", flush=True)
 
     test_rows = splits["test"]
-    print(f"Scoring {len(test_rows):,} test flows for both methods.", flush=True)
-    test_scores = fusion_scores(group_score(flows.values[test_rows]), weights, flowfuse, args.batch_size)
+    print(f"Scoring {len(test_rows):,} test flows once with the saved AEs.", flush=True)
+    test_scores = fusion_scores(group_score(flows.values[test_rows]), weights, flowfuse_models, args.batch_size)
     predictions = {name: scores > thresholds[name] for name, scores in test_scores.items()}
     per_class, overall = summarize_scores(flows.labels[test_rows], predictions, test_scores,
                                           thresholds, validation_fpr)
@@ -166,13 +184,13 @@ def run(args: argparse.Namespace) -> None:
         "thresholds": thresholds,
         "decision": {
             ZHOU_METHOD: "weighted abnormal score minus weighted normal score > 0",
-            FLOWFUSE_METHOD: "mean NLL percentile > threshold maximizing validation TPR minus FPR",
+            **dict.fromkeys(flowfuse_methods, "mean NLL percentile > threshold maximizing validation TPR minus FPR"),
         },
         "pipeline_validation_fpr": validation_fpr,
         "pipeline_validation_tpr": validation_tpr,
-        "flowfuse_validation_point": asdict(point),
+        "flowfuse_validation_point": asdict(points[FLOWFUSE_METHOD]),
         "flowfuse_score_endpoint_fractions": {
-            "validation": validation_endpoints,
+            "validation": validation_endpoints[FLOWFUSE_METHOD],
             "test": endpoint_fractions(test_scores[FLOWFUSE_METHOD]),
         },
         "flowfuse_training": {
@@ -190,8 +208,20 @@ def run(args: argparse.Namespace) -> None:
         },
         "delta_vs_fixed_five": delta,
     }
-    save_results(output, per_class, overall, report,
-                 checkpoint={"flowfuse": flowfuse.checkpoint(), "report": report})
+    fusion_checkpoint = {"flowfuse": flowfuse_models[FLOWFUSE_METHOD].checkpoint(), "report": report}
+    if args.compare_inputs:
+        report["flowfuse_inputs"] = {FLOWFUSE_METHOD: "Zhou 0–1 group anomaly scores",
+                                    RAW_FLOWFUSE_METHOD: "raw group reconstruction MSE"}
+        report["flowfuse_raw_errors_validation_point"] = asdict(points[RAW_FLOWFUSE_METHOD])
+        report["flowfuse_raw_errors_score_endpoint_fractions"] = {
+            "validation": validation_endpoints[RAW_FLOWFUSE_METHOD],
+            "test": endpoint_fractions(test_scores[RAW_FLOWFUSE_METHOD]),
+        }
+        report["delta_raw_vs_bounded"] = (
+            indexed.loc[RAW_FLOWFUSE_METHOD, metrics] - indexed.loc[FLOWFUSE_METHOD, metrics]
+        ).to_dict()
+        fusion_checkpoint["flowfuse_raw_errors"] = flowfuse_models[RAW_FLOWFUSE_METHOD].checkpoint()
+    save_results(output, per_class, overall, report, checkpoint=fusion_checkpoint)
     formatters = dict.fromkeys(("validation FPR", "test TPR", "test FPR", "test F1"),
                               lambda value: f"{value:.4%}")
     formatters["test ROC-AUC"] = lambda value: f"{value:.4f}"
@@ -205,7 +235,9 @@ def main() -> None:
     parser.add_argument("--run-dir", type=Path, required=True,
                         help="Fixed five-group run with models.pt and split_manifest.npz.")
     parser.add_argument("--csv-dir", type=Path, help="Defaults to the CSV path in models.pt.")
-    parser.add_argument("--output", type=Path, help="Defaults to a sibling ending in _flowfuse.")
+    parser.add_argument("--output", type=Path, help="Defaults to a sibling ending in _flowfuse or _flowfuse_raw_vs_bounded.")
+    parser.add_argument("--compare-inputs", action="store_true",
+                        help="Also fit and evaluate FlowFuse on raw group MSE from the same AE predictions.")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--seed", type=int, help="Defaults to the saved AE training seed.")
     parser.add_argument("--epochs", type=int, default=20, help="Epochs per coupling flow.")

@@ -19,6 +19,7 @@ from ..zhou_five_groups.run import FEATURE_GROUPS
 from ..zhou_reproduction.data import Flows
 from ..zhou_reproduction.features import BASELINE_COLUMNS
 from ..zhou_reproduction.model import make_autoencoder, reconstruction_errors
+from ..zhou_reproduction.scoring import abnormal_score
 from . import run as experiment
 
 
@@ -47,16 +48,16 @@ class FlowFuseReplayTest(unittest.TestCase):
             "split_by_label": {name: dict(Counter(labels[rows].tolist())) for name, rows in splits.items()},
             "models": {},
         }
-        models, references = {}, {}
+        models, references, train_mse = {}, {}, []
         for name, features in FEATURE_GROUPS.items():
             model = make_autoencoder(len(features))
             with torch.no_grad():
                 for parameter in model.parameters():
                     parameter.zero_()
             columns = [BASELINE_COLUMNS.index(column) for column in features]
-            errors = np.sort(reconstruction_errors(model, values[splits["train"]], columns,
-                                                   torch.device("cpu"), 8))
-            references[name] = torch.from_numpy(errors)
+            errors = reconstruction_errors(model, values[splits["train"]], columns, torch.device("cpu"), 8)
+            train_mse.append(errors)
+            references[name] = torch.from_numpy(np.sort(errors))
             models[name] = model.state_dict()
             report["models"][name] = {"features": list(features), "validation": {"threshold": .03}}
 
@@ -72,15 +73,21 @@ class FlowFuseReplayTest(unittest.TestCase):
             output = root / "flowfuse"
             args = argparse.Namespace(run_dir=source, output=output, device="cpu", csv_dir=None,
                                       seed=None, epochs=1, batch_size=8, learning_rate=.001,
-                                      ensemble_size=2)
+                                      ensemble_size=2, compare_inputs=True)
             with (patch.object(experiment, "read_flows", return_value=flows),
-                  patch.object(experiment, "reconstruction_errors", wraps=reconstruction_errors) as reconstruct):
+                  patch.object(experiment, "reconstruction_errors", wraps=reconstruction_errors) as reconstruct,
+                  patch.object(experiment, "fit_flowfuse", wraps=experiment.fit_flowfuse) as fit):
                 experiment.run(args)
 
             expected_calls = [(len(rows), len(features)) for rows in splits.values()
                               for features in FEATURE_GROUPS.values()]
             self.assertEqual([(len(call.args[1]), len(call.args[2])) for call in reconstruct.call_args_list],
                              expected_calls)
+            bounded_fit, raw_fit = fit.call_args_list
+            self.assertEqual(raw_fit.kwargs, bounded_fit.kwargs)
+            np.testing.assert_array_equal(raw_fit.args[0], np.column_stack(train_mse))
+            expected_bounded = [abnormal_score(errors, np.sort(errors), .03) for errors in train_mse]
+            np.testing.assert_array_equal(bounded_fit.args[0], np.column_stack(expected_bounded))
 
             legacy_output = root / "legacy"
             with patch.object(compare_availability, "read_flows", return_value=flows):
@@ -89,13 +96,26 @@ class FlowFuseReplayTest(unittest.TestCase):
             with (legacy_output / "overall.csv").open(newline="") as stream:
                 legacy_fixed = next(csv.DictReader(stream))
             with (output / "overall.csv").open(newline="") as stream:
-                fixed, fused = csv.DictReader(stream)
+                fixed, fused, raw = csv.DictReader(stream)
             self.assertEqual(fixed, legacy_fixed)
             self.assertEqual(fused["method"], experiment.FLOWFUSE_METHOD)
+            self.assertEqual(raw["method"], experiment.RAW_FLOWFUSE_METHOD)
             saved = torch.load(output / "models.pt", weights_only=True)
             self.assertEqual(len(saved["flowfuse"]["members"]), 2)
+            self.assertEqual(len(saved["flowfuse_raw_errors"]["members"]), 2)
             output_report = json.loads((output / "report.json").read_text())
             self.assertEqual(float(fused["threshold"]), output_report["flowfuse_validation_point"]["threshold"])
+            self.assertEqual(float(raw["threshold"]),
+                             output_report["flowfuse_raw_errors_validation_point"]["threshold"])
+            self.assertAlmostEqual(output_report["delta_raw_vs_bounded"]["roc_auc"],
+                                   float(raw["roc_auc"]) - float(fused["roc_auc"]))
+
+            bounded_output = root / "bounded_only"
+            bounded_args = argparse.Namespace(**{**vars(args), "output": bounded_output, "compare_inputs": False})
+            with patch.object(experiment, "read_flows", return_value=flows):
+                experiment.run(bounded_args)
+            with (bounded_output / "overall.csv").open(newline="") as stream:
+                self.assertEqual(list(csv.DictReader(stream)), [fixed, fused])
             self.assertEqual({path.name: path.read_bytes() for path in source.iterdir()}, original_files)
 
 

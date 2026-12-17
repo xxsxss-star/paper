@@ -40,3 +40,16 @@ python -u -m experiments.research_2.zhou_flowfuse.run \
 | `models.pt` | 新训练的融合权重、标准化参数和正常训练排名参考。端到端评分使用原五组 AE 和这份融合检查点。 |
 
 先用 `overall.csv` 中的 `zhou_five_groups` 核对旧表的固定五组行。截图对应的 seed 42 结果为验证误报率约 **34.6318%**、测试检出 **247,165** 条、测试误报 **268,096** 条。然后把 `zhou_five_groups_flowfuse` 这一行加到旧表。`report.json` 的 `delta_vs_fixed_five` 按 FlowFuse 减固定五组计算，比例差乘以 100 可读作百分点。
+
+## 对照原始重构误差输入
+
+使用 `--compare-inputs` 增加原始误差输入对照。每条记录只执行一次五组 AE 推理，包括正反向 IAT 两组。一版将这批 MSE 换成 Zhou 的 0–1 组异常分，另一版直接输入原始 MSE。两版分别拟合 FlowFuse，使用相同的结构、超参数和种子，均在正常训练集上拟合标准化参数。两版各自在同一验证集上选择约登阈值，然后在同一测试集上评估。
+
+```bash
+python -u -m experiments.research_2.zhou_flowfuse.run \
+  --run-dir outputs/research_2/zhou_five_groups_seed42 \
+  --output outputs/research_2/zhou_flowfuse_raw_vs_bounded_seed42 \
+  --device cuda --compare-inputs
+```
+
+结果表新增 `zhou_five_groups_flowfuse_raw_errors`，可与 `zhou_five_groups_flowfuse`（旧版有界组分数输入）及 `zhou_five_groups`（AUC 融合基线）并排比较。`report.json` 的 `delta_raw_vs_bounded` 记录原始误差输入减有界分数输入的指标差值。每次运行仍需使用新的输出目录。
