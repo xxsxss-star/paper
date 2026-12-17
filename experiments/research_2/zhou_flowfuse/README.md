@@ -17,8 +17,8 @@
 
 ```bash
 cd /data/zr/paper
-git fetch origin
-git switch codex/zhou-flowfuse
+git switch main
+git pull --ff-only origin main
 source .venv/bin/activate
 python -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(0))'
 
