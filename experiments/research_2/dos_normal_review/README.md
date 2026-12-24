@@ -10,6 +10,8 @@ V2 内被第一阶段放行的真正常样本用于分别锁定各方法的最�
 
 在仓库根目录激活之前的虚拟环境。三条输入路径分别指向 G1 的正式划分与预处理器、同次 C4 与 C5Q2 的产物、原始 85 列 CSV。用于本机复核时可换成 `--device cpu`。
 
+先用 `--check-inputs` 检查路径、G1/C4 文件校验值、C5Q2 半径和 CSV 表头。该命令可以省略 `--output`。若服务器没有研究一结果，可以同步已保存的冻结快照。将快照解压到 `data/research_1/dos_seed42/` 后，将下方 `--gpu-root` 改成 `data/research_1/dos_seed42/review_snapshot`。该目录应同时包含 `C4/` 和 `C5Q2/`。
+
 ```bash
 source .venv/bin/activate
 python -u -m experiments.research_2.dos_normal_review.run \

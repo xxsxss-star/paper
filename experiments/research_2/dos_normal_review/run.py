@@ -1,7 +1,6 @@
 """Compare second-stage detectors on the DoS/42 Normal pass stream."""
 
 import argparse
-import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +8,7 @@ import pandas as pd
 import torch
 from sklearn.preprocessing import MinMaxScaler
 
+from common.checksums import sha256
 from common.stage_one import replay_decisions
 from ...research_1.legacy.common.data import load_preprocessor, transform_with_preprocessor
 from ..preflight import normal_review_mask
@@ -16,7 +16,7 @@ from ..review import threshold_at_budget
 from ..run import ratio, read_stage_one_metadata
 from ..zhou_five_groups.compare_availability import AVAILABILITY_METHOD, availability_patterns
 from ..zhou_five_groups.run import METHOD
-from ..zhou_reproduction.data import discover_csvs
+from ..zhou_reproduction.data import columns_in_file, discover_csvs
 from ..zhou_reproduction.features import BASELINE_COLUMNS
 from ..zhou_reproduction.run import save_results
 from .data import audit_alignment, feature_hashes, read_matched_csv, record_keys, validation_halves
@@ -25,11 +25,6 @@ from .models import score_methods, train_dae, train_grouped
 
 SEED = 42
 BUDGETS = (0.0025, 0.005, 0.01)
-
-
-def sha256(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def stage_inputs(args):
@@ -42,6 +37,11 @@ def stage_inputs(args):
     args.stage_one_metrics = c5 / "gpu_c5q2_metrics.json"
     args.decisions = c5 / "gpu_c5q2_decisions.npz"
     args.support_domain = c5 / "gpu_c5q2_support_domain.npz"
+    missing = [str(path) for path in (args.cache, args.preprocessor, args.checkpoint,
+               args.stage_one_metrics, args.decisions, args.support_domain) if not path.is_file()]
+    if missing:
+        raise FileNotFoundError("Check --gate1-root and --gpu-root. Missing files:\n  " +
+                                "\n  ".join(missing))
     report = read_stage_one_metadata(args)
     protocol = report["protocol"]
     if (protocol["outer_unknown_family"], protocol["seed"]) != ("DoS", SEED):
@@ -94,16 +94,22 @@ def calibrate(score, normal, validation_accepted, validation_predicted_normal):
 
 
 def run(args):
+    report = stage_inputs(args)
+    paths = discover_csvs(args.csv_dir)
+    if args.check_inputs:
+        for path in paths:
+            columns_in_file(path)
+        print(f"Input check passed for DoS, seed {SEED}: verified Gate 1/C4 fingerprints, "
+              f"C5Q2 radii and {len(paths)} CSV headers.", flush=True)
+        return
     if args.output.exists():
         raise FileExistsError(f"Choose a new output directory: {args.output}")
-    report = stage_inputs(args)
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable. Use --device cpu for a local run.")
     if device.type == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))
     torch.set_float32_matmul_precision("highest")
-    paths = discover_csvs(args.csv_dir)
     file_ids = {path.name.lower(): i for i, path in enumerate(paths)}
     with np.load(args.cache, allow_pickle=False) as cache, np.load(args.decisions, allow_pickle=False) as decisions:
         class_names, feature_names = cache["class_names"], cache["feature_names"].tolist()
@@ -311,13 +317,16 @@ def main():
     parser.add_argument("--gate1-root", type=Path, default=Path("data/research_1/dos_seed42/G1/formal/dos_seed42"))
     parser.add_argument("--gpu-root", type=Path, default=Path("outputs/research_1/dos_seed42_a100/GPU版本"))
     parser.add_argument("--csv-dir", type=Path, default=Path("data/cicids2017_85/csv"))
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--check-inputs", action="store_true", help="Check input files without training.")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--dae-epochs", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=2048)
     parser.add_argument("--max-train-rows", type=int, help="Only for a reduced-size check.")
     args = parser.parse_args()
+    if not args.check_inputs and args.output is None:
+        parser.error("--output is required when running training.")
     if min(args.epochs, args.dae_epochs, args.batch_size) < 1 or (
         args.max_train_rows is not None and args.max_train_rows < 1
     ):

@@ -1,9 +1,9 @@
 """Match 79-feature CSV rows to the frozen Gate 1 record coordinates."""
 
-import hashlib
-
 import numpy as np
 import pandas as pd
+
+from common.checksums import sha256
 
 from ..zhou_reproduction.data import ROWS_PER_CHUNK, columns_in_file
 from ..zhou_reproduction.features import BASELINE_COLUMNS
@@ -72,9 +72,8 @@ def read_matched_csv(paths, keys):
                 left = right
         if left != len(wanted):
             raise ValueError(f"Missing source records in {path}")
-        with path.open("rb") as stream:
-            sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        audit.append({"file": path.name, "file_id": file_id, "sha256": sha, "matched_rows": int(left)})
+        audit.append({"file": path.name, "file_id": file_id, "sha256": sha256(path),
+                      "matched_rows": int(left)})
     return values, labels, audit
 
 

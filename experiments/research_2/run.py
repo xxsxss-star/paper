@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 import torch
 
+from common.checksums import sha256
 from common.stage_one import replay_normal_route
 from experiments.research_2.preflight import normal_review_mask
 from experiments.research_2.review import (
@@ -39,8 +39,7 @@ def read_stage_one_metadata(args: argparse.Namespace) -> dict:
         ("preprocessor_sha256", args.preprocessor),
         ("gpu_c4_state_dict_sha256", args.checkpoint),
     ):
-        with path.open("rb") as source:
-            actual = hashlib.file_digest(source, "sha256").hexdigest()
+        actual = sha256(path)
         if actual != fingerprints[key]:
             raise ValueError(f"{path} does not match the original stage-one run ({key}).")
     return report
