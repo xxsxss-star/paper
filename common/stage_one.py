@@ -38,12 +38,12 @@ def _normalize(rows: np.ndarray) -> np.ndarray:
 
 
 @torch.inference_mode()
-def replay_normal_route(
-    values: np.ndarray, normal_label: int, num_classes: int, q: float,
+def replay_decisions(
+    values: np.ndarray, num_classes: int, q: float,
     checkpoint: Path, preprocessor: Path, support_domain: Path,
     device: torch.device, batch_size: int,
-) -> np.ndarray:
-    """Return which input rows are classified and accepted as Normal."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the predicted class and support-domain decision for each row."""
     model = StageOneClassifier(values.shape[1], num_classes)
     model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
     model.to(device).eval()
@@ -60,7 +60,8 @@ def replay_normal_route(
     if not np.all(np.isfinite(centers)) or not np.all(np.isfinite(radii)) or np.any(radii < 0):
         raise ValueError("C5Q2 support domain has invalid centers or radii.")
 
-    routed = np.empty(len(values), dtype=bool)
+    predictions = np.empty(len(values), dtype=np.int64)
+    accepted = np.empty(len(values), dtype=bool)
     for start in range(0, len(values), batch_size):
         stop = min(start + batch_size, len(values))
         batch = values[start:stop].astype(np.float64, copy=True)
@@ -71,5 +72,18 @@ def replay_normal_route(
         preds = torch.softmax(logits, dim=1).argmax(1).cpu().numpy()
         embedded = _normalize(F.normalize(embeddings, dim=1).cpu().numpy())
         distance = np.linalg.norm(embedded - centers[preds], axis=1)
-        routed[start:stop] = (preds == normal_label) & (distance <= radii[preds])
-    return routed
+        predictions[start:stop] = preds
+        accepted[start:stop] = distance <= radii[preds]
+    return predictions, accepted
+
+
+def replay_normal_route(
+    values: np.ndarray, normal_label: int, num_classes: int, q: float,
+    checkpoint: Path, preprocessor: Path, support_domain: Path,
+    device: torch.device, batch_size: int,
+) -> np.ndarray:
+    """Return which input rows are classified and accepted as Normal."""
+    predictions, accepted = replay_decisions(
+        values, num_classes, q, checkpoint, preprocessor, support_domain, device, batch_size,
+    )
+    return (predictions == normal_label) & accepted
