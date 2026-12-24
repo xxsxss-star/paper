@@ -47,6 +47,23 @@ class FiveGroupChecks(unittest.TestCase):
         self.assertEqual(gated[-1], fixed[-1])
         np.testing.assert_array_equal(gated > 0, [False, True, False, True])
 
+    def test_budget_uses_normal_validation_only_with_independent_cutoffs(self) -> None:
+        fixed, skip = experiment.METHOD, compare_availability.AVAILABILITY_METHOD
+        labels = np.array(["BENIGN"] * 100 + ["Bot", "DDoS"])
+        # The two high attack scores must not enter calibration. The largest two
+        # Normal scores tie for the skip method, so it must spend less than 1%.
+        scores = {fixed: np.r_[np.arange(100) / 100, 1., 1.],
+                  skip: np.r_[np.arange(99) / 100 - .5, .48, 1., 1.]}
+        normal = labels == "BENIGN"
+        patterns = {(): np.ones(len(labels), dtype=bool)}
+        thresholds = compare_availability.final_cutoffs(scores, normal, .01)
+        self.assertEqual(thresholds, {fixed: .98, skip: .48})
+        flags, details = compare_availability.evaluate_split(labels, scores, patterns, thresholds)
+        self.assertEqual((flags[fixed][normal].sum(), flags[skip][normal].sum()), (1, 0))
+        self.assertEqual(details["neither_iat"]["alerts"][skip]["false_positive"], 0)
+        self.assertEqual(compare_availability.final_cutoffs(scores, normal, 0), {fixed: .99, skip: .48})
+        self.assertEqual(compare_availability.final_cutoffs(scores, normal, None), {fixed: 0., skip: 0.})
+
     def test_saved_split_scaler_and_fusion_without_training(self) -> None:
         samples = np.array([0, .1, .2, .3, .05, .6, .1, .8, .02, .55, .15, .95], dtype=np.float32)
         labels = np.array(["BENIGN"] * 4 + ["BENIGN", "DDoS", "BENIGN", "Bot"] * 2)
@@ -116,6 +133,35 @@ class FiveGroupChecks(unittest.TestCase):
             comparison_report = json.loads((comparison / "report.json").read_text(encoding="utf-8"))
             pattern = comparison_report["by_iat_availability"]["test"]["neither_iat"]
             self.assertEqual((pattern["normal_rows"], pattern["attack_rows"]), (2, 2))
+
+            # With two Normal validation examples the budget allows no false
+            # positives. The higher Normal test score must still be reported.
+            compare_args.fpr_budget = .01
+            with patch.object(compare_availability, "read_flows", return_value=flows):
+                compare_availability.run(compare_args)
+            calibrated = output.with_name("five_iat_availability_fpr01")
+            report = json.loads((calibrated / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["calibration_normal_count"], 2)
+            self.assertEqual(report["false_positive_budget"], .01)
+            self.assertEqual(report["saved_group_youden_thresholds"],
+                             comparison_report["saved_group_youden_thresholds"])
+            with (calibrated / "overall.csv").open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), 2)
+            for row in rows:
+                name = row["method"]
+                self.assertEqual(report["validation_normal_alerts"][name], 0)
+                self.assertEqual(float(row["validation_fpr"]), 0.)
+                self.assertEqual(float(row["threshold"]), report["thresholds"][name])
+                self.assertEqual(int(row["false_positive"]), 1)
+                pattern = report["by_iat_availability"]["test"]["neither_iat"]
+                for metric in ("true_positive", "false_positive"):
+                    self.assertEqual(pattern["alerts"][name][metric], int(row[metric]))
+            with self.assertRaises(FileExistsError):
+                compare_availability.run(compare_args)
+            compare_args.fpr_budget = 1
+            with self.assertRaisesRegex(ValueError, "fpr-budget"):
+                compare_availability.run(compare_args)
             self.assertEqual({path.name: path.read_bytes() for path in output.iterdir()}, originals)
 
 
