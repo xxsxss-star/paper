@@ -14,7 +14,11 @@
 
 历史实验脚本和结果保存在外层论文项目的 `研究内容一/`。重跑 C4 和 C5Q2 所需的源码和配置位于 `experiments/research_1/legacy/`。
 
-## 在 A100 上重跑研究一
+## 研究一 TrafficLabelling 68 维实验
+
+从 [E0 数据准备](experiments/research_1/e0/README.md) 开始。已完成 DoS、seed 42 划分后，按 [E1 训练与拒识对照](experiments/research_1/e1/README.md) 在 A100 上运行四组模型。
+
+## 在 A100 上重跑研究一历史实验
 
 把 `experiments/research_1/` 和 `data/research_1/dos_seed42/` 同步到服务器代码目录下的对应位置。数据目录包含已有划分的缓存和预处理器，以及 C4 对照报告所需的 C1–C3 指标和权重。它由 Git 忽略，需要单独同步。
 
