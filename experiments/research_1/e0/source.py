@@ -33,12 +33,14 @@ LABELS = {
 }
 HEADER = """Flow ID, Source IP, Source Port, Destination IP, Destination Port, Protocol, Timestamp, Flow Duration, Total Fwd Packets, Total Backward Packets,Total Length of Fwd Packets, Total Length of Bwd Packets, Fwd Packet Length Max, Fwd Packet Length Min, Fwd Packet Length Mean, Fwd Packet Length Std,Bwd Packet Length Max, Bwd Packet Length Min, Bwd Packet Length Mean, Bwd Packet Length Std,Flow Bytes/s, Flow Packets/s, Flow IAT Mean, Flow IAT Std, Flow IAT Max, Flow IAT Min,Fwd IAT Total, Fwd IAT Mean, Fwd IAT Std, Fwd IAT Max, Fwd IAT Min,Bwd IAT Total, Bwd IAT Mean, Bwd IAT Std, Bwd IAT Max, Bwd IAT Min,Fwd PSH Flags, Bwd PSH Flags, Fwd URG Flags, Bwd URG Flags, Fwd Header Length, Bwd Header Length,Fwd Packets/s, Bwd Packets/s, Min Packet Length, Max Packet Length, Packet Length Mean, Packet Length Std, Packet Length Variance,FIN Flag Count, SYN Flag Count, RST Flag Count, PSH Flag Count, ACK Flag Count, URG Flag Count, CWE Flag Count, ECE Flag Count, Down/Up Ratio, Average Packet Size, Avg Fwd Segment Size, Avg Bwd Segment Size, Fwd Header Length,Fwd Avg Bytes/Bulk, Fwd Avg Packets/Bulk, Fwd Avg Bulk Rate, Bwd Avg Bytes/Bulk, Bwd Avg Packets/Bulk,Bwd Avg Bulk Rate,Subflow Fwd Packets, Subflow Fwd Bytes, Subflow Bwd Packets, Subflow Bwd Bytes,Init_Win_bytes_forward, Init_Win_bytes_backward, act_data_pkt_fwd, min_seg_size_forward,Active Mean, Active Std, Active Max, Active Min,Idle Mean, Idle Std, Idle Max, Idle Min, Label"""
 COLUMNS = [s.strip() for s in HEADER.split(",")]
-BEHAVIOR = [*range(8, 37), *range(41, 49), *range(50, 60), *range(73, 85)]
+BEHAVIOR = [5, *range(8, 37), *range(41, 62), 70, 72, *range(73, 85)]
+INPUT_COLUMNS = [*BEHAVIOR, 6]  # Raw protocol last, for one-hot encoding.
+NUMERIC_COLUMNS = [5, 6, *range(8, 85)]
 PROTOCOLS = (0, 6, 17)
 FEATURES = [COLUMNS[i-1] for i in BEHAVIOR] + [f"Protocol_{p}" for p in PROTOCOLS]
 ZERO = (38, 40, *range(63, 69))
 DUPLICATE = {37: 51, 39: 56, 62: 41, 69: 9, 71: 10}
-META = (1, 2, 3, 4, 5, 7)
+META = (1, 2, 3, 4, 5, 7)  # Keep a copy of Destination Port for traceability.
 N = sum(size for _, size in LABELS.values())
 
 
@@ -92,7 +94,7 @@ def scan(path: Path):
 
 def clean(frame):
     """Convert a non-empty frame, numbered 1..85. Missing and negative are distinct."""
-    cols = [6, *range(8, 85)]
+    cols = NUMERIC_COLUMNS
     try:
         x = frame[cols].to_numpy(dtype=np.float64, copy=True)
     except ValueError as exc:
@@ -105,7 +107,8 @@ def clean(frame):
         if not np.array_equal(x[:, cols.index(i)], x[:, cols.index(j)], equal_nan=True):
             raise ValueError(f"Columns {i}, {j} are not identical in this export")
     stats = {}
-    bad_duration = ~np.isfinite(x[:, 1]) | (x[:, 1] < 0)
+    duration = x[:, cols.index(8)]
+    bad_duration = ~np.isfinite(duration) | (duration < 0)
     for j, col in enumerate(cols):
         v = x[:, j]
         nan, inf = np.isnan(v), np.isinf(v)
@@ -113,18 +116,20 @@ def clean(frame):
         v[nan | inf | neg] = np.nan
         if col in (21, 22, 43, 44):
             v[bad_duration] = np.nan
+        if col == 5:
+            v[(v > 65535) | (v != np.floor(v))] = np.nan
         if col == 6:
             v[~np.isin(v, PROTOCOLS)] = np.nan
         v[v == 0] = 0.0  # canonicalize signed zero before grouping
         stats[col] = dict(nan=int(nan.sum()), infinite=int(inf.sum()), negative=int(neg.sum()),
                           missing_after=int(np.isnan(v).sum()))
-    kept = x[:, [cols.index(i) for i in [*BEHAVIOR, 6]]]
+    kept = x[:, [cols.index(i) for i in INPUT_COLUMNS]]
     return kept, stats
 
 
 @dataclass
 class Dataset:
-    values: np.ndarray  # cleaned, unscaled 59 + raw protocol
+    values: np.ndarray  # cleaned numeric inputs followed by raw protocol
     family: np.ndarray
     groups: np.ndarray
     raw_rows: np.ndarray
@@ -139,18 +144,18 @@ def load(directory: Path, out: Path, *, chunk_size=50000):
     files = sorted(directory.glob("*.csv"))
     if len(files) != 8:
         raise ValueError(f"{directory}: expected 8 CSV files, found {len(files)}")
-    values = np.empty((N, 60), dtype="<f8", order="F")
+    values = np.empty((N, len(INPUT_COLUMNS)), dtype="<f8", order="F")
     source = np.empty(N, np.uint8)
     rows = np.empty(N, np.uint32)
     subtype = np.empty(N, np.uint8)
     raw = np.empty(N, dtype="S16")
     groups = np.empty(N, dtype="S16")
     meta = {name: np.empty(N, np.uint64) for name in ("flow_id", "source_ip", "destination_ip", "date")}
-    totals = {i: Counter() for i in (6, *range(8, 85))}
+    totals = {i: Counter() for i in NUMERIC_COLUMNS}
     counts, protocols = Counter(), Counter()
     records, missing_rows, start = [], 0, 0
-    minima = np.full(60, np.inf)
-    maxima = np.full(60, -np.inf)
+    minima = np.full(len(INPUT_COLUMNS), np.inf)
+    maxima = np.full(len(INPUT_COLUMNS), -np.inf)
     metadata = out / "metadata.csv.gz"
     for fi, path in enumerate(files):
         print(f"Reading {fi+1}/8 {path.name}", flush=True)
@@ -211,8 +216,9 @@ def load(directory: Path, out: Path, *, chunk_size=50000):
     audit = dict(files=records, rows=start, empty=sum(i["empty"] for i in records),
                  labels=dict(counts), protocols=dict(protocols), feature_names=FEATURES,
                  raw_columns=COLUMNS, numeric={str(i): dict(v) for i, v in totals.items()},
-                 constant_inputs=[k for k, lo, hi in zip(BEHAVIOR+[6], minima, maxima) if lo == hi],
-                 empty_inputs=[k for k, lo in zip(BEHAVIOR+[6], minima) if not np.isfinite(lo)],
+                 input_columns=INPUT_COLUMNS, feature_count=len(FEATURES),
+                 constant_inputs=[k for k, lo, hi in zip(INPUT_COLUMNS, minima, maxima) if lo == hi],
+                 empty_inputs=[k for k, lo in zip(INPUT_COLUMNS, minima) if not np.isfinite(lo)],
                  rows_with_missing_input=missing_rows, checked_zero=ZERO, checked_equal=DUPLICATE,
                  family_counts={k: int((family == i).sum()) for i, k in enumerate(FAMILIES + EXTRA)})
     write_json(out / "source_audit.json", audit)

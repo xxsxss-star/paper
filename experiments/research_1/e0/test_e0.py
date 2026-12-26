@@ -9,7 +9,7 @@ import pandas as pd
 
 from .cli import check, make_splits, run_fold
 from .processing import KNOWN, fit, split_groups, transform
-from .source import (BEHAVIOR, EXTRA, FAMILIES, FEATURES, HEADER, LABELS,
+from .source import (BEHAVIOR, EXTRA, FAMILIES, FEATURES, HEADER, INPUT_COLUMNS, LABELS,
                      Dataset, clean, fingerprints, normalize_label, scan)
 
 
@@ -18,7 +18,7 @@ def fixture():
     families = FAMILIES + EXTRA
     family = np.repeat(np.arange(len(families)), 40)
     n = len(family)
-    values = np.zeros((n, 60))
+    values = np.zeros((n, len(INPUT_COLUMNS)))
     values[:, 0] = np.arange(n)
     values[40] = values[0]
     subtypes = np.array([next(j for j, v in enumerate(LABELS.values())
@@ -30,7 +30,12 @@ def fixture():
 
 class TestE0(unittest.TestCase):
     def test_input_validation(self):
-        self.assertEqual(len(set(FEATURES)), 62)
+        self.assertEqual(len(set(FEATURES)), 68)
+        self.assertEqual(len(INPUT_COLUMNS), 66)
+        self.assertEqual(FEATURES[0], "Destination Port")
+        self.assertEqual(FEATURES[-3:], ["Protocol_0", "Protocol_6", "Protocol_17"])
+        self.assertEqual(set(range(1, 86)) - set(INPUT_COLUMNS),
+                         {1, 2, 3, 4, 7, 37, 38, 39, 40, 62, 63, 64, 65, 66, 67, 68, 69, 71, 85})
         self.assertEqual(normalize_label(" Web Attack – Brute Force "), "Web Attack - Brute Force")
         self.assertEqual(LABELS["Web Attack - Brute Force"][0], "Web Attack")
         with TemporaryDirectory() as tmp:
@@ -50,15 +55,42 @@ class TestE0(unittest.TestCase):
         f[73] = [-1, 0, 2]
         x, stats = clean(f)
         self.assertEqual(stats[21]["missing_after"], 2)
-        self.assertEqual(x[0, 0], 0)
-        self.assertTrue(np.isnan(x[1, 0]) and np.isnan(x[0, BEHAVIOR.index(73)]))
+        self.assertEqual(x[0, BEHAVIOR.index(8)], 0)
+        self.assertTrue(np.isnan(x[1, BEHAVIOR.index(8)]) and np.isnan(x[0, BEHAVIOR.index(73)]))
         self.assertTrue(np.isnan(x[2, -1]))
         f[62] = 1
         with self.assertRaisesRegex(ValueError, "not identical"):
             clean(f)
 
+    def test_port_and_derived_fields_participate_in_grouping_and_model(self):
+        f = pd.DataFrame(np.zeros((8, 85)), columns=range(1, 86))
+        f[6] = 6
+        f[5] = "80"
+        f.loc[1, 5] = "443"
+        for i, col in enumerate([49, 60, 61, 70, 72], 2):
+            f.loc[i, col] = 1
+        f.loc[7, 3] = 9000  # Source Port stays excluded.
+        x, _ = clean(f)
+        hashes = fingerprints(x)
+        self.assertEqual(len(set(hashes)), 7)
+        self.assertEqual(hashes[0], hashes[7])
+        z = transform(x, fit(x, np.arange(len(x))))
+        self.assertEqual(len(np.unique(z, axis=0)), 7)
+        self.assertEqual(np.flatnonzero(z[0] != z[1]).tolist(), [0])
+
+    def test_port_range_and_invalid_duration(self):
+        f = pd.DataFrame(np.zeros((5, 85)), columns=range(1, 86))
+        f[5] = [0, 65535, 65536, -1, 2.5]
+        f[6] = 17
+        f[8] = [1, -2, 1, 1, 1]
+        x, stats = clean(f)
+        self.assertEqual(stats[5]["missing_after"], 3)
+        np.testing.assert_array_equal(x[:2, 0], [0, 65535])
+        for col in (21, 22, 43, 44):
+            self.assertTrue(np.isnan(x[1, BEHAVIOR.index(col)]))
+
     def test_train_only(self):
-        a = np.zeros((5, 60))
+        a = np.zeros((5, len(INPUT_COLUMNS)))
         a[:, 0] = [1, 3, np.nan, 500, 1000]
         a[:, 1] = np.nan
         a[:, -1] = [0, 6, 17, np.nan, 0]
@@ -70,7 +102,7 @@ class TestE0(unittest.TestCase):
         a[3:, 0] = 1e9
         self.assertEqual(params, fit(a, np.arange(3)))
         x = transform(a, params)
-        self.assertEqual(x.shape, (5, 62))
+        self.assertEqual(x.shape, (5, 68))
         self.assertTrue(np.isfinite(x).all())
         np.testing.assert_array_equal(x[:3, -3:], np.eye(3))
         self.assertFalse(x[3, -3:].any())
@@ -109,7 +141,7 @@ class TestE0(unittest.TestCase):
             run_fold(fixture(), path, "DoS", 42, "test")
             check(path, "test:DoS:42")
             with np.load(path / "unknown_test.npz", allow_pickle=False) as data:
-                self.assertEqual(data["X"].shape, (40, 62))
+                self.assertEqual(data["X"].shape, (40, 68))
                 self.assertTrue((data["y"] == -1).all())
                 self.assertEqual(data["overlap_train"].shape, (40,))
                 self.assertTrue(np.array_equal(data["overlap_train"], data["overlap_train_after"]))
@@ -117,6 +149,8 @@ class TestE0(unittest.TestCase):
                 self.assertFalse(data["overlap_train"].any())
                 self.assertFalse(data["overlap_validation_after"].any())
             report = json.loads((path / "split_manifest.json").read_text())
+            self.assertEqual(report["feature_count"], 68)
+            self.assertEqual(len(report["splits"]["train"]["missing_inputs"]), 66)
             self.assertEqual(report["splits"]["known_test"]["rows"], 36)
             (path / "train.npz").write_bytes(b"bad")
             with self.assertRaisesRegex(ValueError, "mismatch"):

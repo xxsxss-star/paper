@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .source import BEHAVIOR, FEATURES, PROTOCOLS
+from .source import BEHAVIOR, FEATURES, INPUT_COLUMNS, PROTOCOLS
 
 KNOWN = ("train", "validation", "known_test")
 RATIOS = np.array([.70, .15, .15])
@@ -64,7 +64,9 @@ def split_groups(groups, y, seed):
 
 
 def fit(x, train):
-    """Return JSON-compatible statistics for the ordered 59 numeric features."""
+    """Return JSON-compatible statistics for the ordered numeric features."""
+    if x.ndim != 2 or x.shape[1] != len(INPUT_COLUMNS):
+        raise ValueError(f"Expected {len(INPUT_COLUMNS)} cleaned columns")
     params = []
     for j, column in enumerate(BEHAVIOR):
         vals = x[train, j]
@@ -90,9 +92,11 @@ def fit(x, train):
 
 
 def transform(x, params):
-    """Apply frozen statistics to cleaned rows (59 numeric + raw protocol)."""
-    if x.ndim != 2 or x.shape[1] != 60 or params["output"] != FEATURES:
-        raise ValueError("Expected 60 cleaned fields and the E0 output schema")
+    """Apply frozen statistics to cleaned rows (numeric fields + raw protocol)."""
+    if (x.ndim != 2 or x.shape[1] != len(INPUT_COLUMNS) or params["output"] != FEATURES
+            or [item["name"] for item in params["fields"]] != FEATURES[:len(BEHAVIOR)]
+            or list(params["protocols"]) != list(PROTOCOLS)):
+        raise ValueError(f"Expected {len(INPUT_COLUMNS)} cleaned fields and the E0 output schema")
     out = np.zeros((len(x), len(FEATURES)), dtype="<f4")
     for j, item in enumerate(params["fields"]):
         kind = item["kind"]

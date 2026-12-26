@@ -15,7 +15,7 @@ import pandas as pd
 
 from common.checksums import sha256
 from .processing import KNOWN, RATIOS, fit, split_groups, transform
-from .source import (BEHAVIOR, EXTRA, FAMILIES, FEATURES, LABELS, Dataset,
+from .source import (BEHAVIOR, COLUMNS, EXTRA, FAMILIES, FEATURES, INPUT_COLUMNS, LABELS, Dataset,
                      fingerprints, load, write_json)
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -91,7 +91,7 @@ def make_splits(ds, holdout, seed):
 
 def export_split(path, name, idx, ds, y, params, projected, splits):
     x = np.empty((len(idx), len(FEATURES)), dtype="<f4")
-    missing = np.zeros(60, dtype=np.int64)
+    missing = np.zeros(len(INPUT_COLUMNS), dtype=np.int64)
     for start in range(0, len(idx), 50000):
         subset = idx[start:start+50000]
         raw = ds.values[subset]
@@ -119,7 +119,7 @@ def export_split(path, name, idx, ds, y, params, projected, splits):
     np.savez(path / (name + ".npz"), **arrays)
     return dict(rows=len(idx), families={k: int(n) for k, n in zip(FAMILIES + EXTRA,
                 np.bincount(ds.family[idx], minlength=len(FAMILIES + EXTRA))) if n},
-                missing_inputs=dict(zip(FEATURES[:59] + ["Protocol"], missing.tolist())),
+                missing_inputs=dict(zip((COLUMNS[i-1] for i in INPUT_COLUMNS), missing.tolist())),
                 overlap_by_family=collisions)
 
 
@@ -150,7 +150,8 @@ def run_fold(ds: Dataset, path: Path, holdout: str, seed: int, key: str):
         print(f"  {name}: {len(idx):,}", flush=True)
         details[name] = export_split(path, name, idx, ds, y, params, projected, splits)
     overlaps = group_audit(ds, projected, splits)
-    table = ["# E0 数据验收", "", f"留出 {holdout}，seed {seed}，输入 62 维。", "",
+    table = ["# E0 数据验收", "", f"留出 {holdout}，seed {seed}，输入 {len(FEATURES)} 维。", "",
+             "目的端口和五个派生字段均已保留。按 66 个清洗字段重新分组，协议编码为三列。", "",
              "| 集合 | 类别 | 样本数 | 独立输入组 | 实际比例 | 偏差（百分点） |",
              "|---|---|---:|---:|---:|---:|"]
     for i, label in enumerate(classes):
@@ -187,6 +188,7 @@ def run_fold(ds: Dataset, path: Path, holdout: str, seed: int, key: str):
     write_json(path / "split_manifest.json", dict(
         holdout=holdout, seed=seed, source_key=key, feature_count=len(FEATURES),
         files=[v["file"] for v in ds.audit["files"]], behavior_columns=BEHAVIOR,
+        input_columns=INPUT_COLUMNS,
         groups=summary, shared_unique_values=overlaps, splits=details))
     finish(path, f"{key}:{holdout}:{seed}")
 
@@ -194,7 +196,7 @@ def run_fold(ds: Dataset, path: Path, holdout: str, seed: int, key: str):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv-dir", type=Path, default=DEFAULT_CSV)
-    parser.add_argument("--output", type=Path, default=ROOT / "data/research_1/e0_85")
+    parser.add_argument("--output", type=Path, default=ROOT / "data/research_1/e0_85_68d")
     parser.add_argument("--family", type=normalized, choices=SLUGS, default="dos")
     parser.add_argument("--seed", type=int, choices=SEEDS, default=42)
     mode = parser.add_mutually_exclusive_group()
