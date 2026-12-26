@@ -22,6 +22,8 @@
 
 [E1-D4 采样策略诊断](experiments/research_1/e1_d4/README.md) 复用 C4 对照，在原 MLP 上比较全部 Bot 过采样、短流 Bot 过采样与每批固定 1 条短流 Bot。
 
+[E1-D5 采样强度敏感性实验](experiments/research_1/e1_d5/README.md) 复用 C4 和 D4 的 S2，比较七种强度及其在已知验证集上的 B4+K5 校准可行性。
+
 ## 在 A100 上重跑研究一历史实验
 
 把 `experiments/research_1/` 和 `data/research_1/dos_seed42/` 同步到服务器代码目录下的对应位置。数据目录包含已有划分的缓存和预处理器，以及 C4 对照报告所需的 C1–C3 指标和权重。它由 Git 忽略，需要单独同步。
