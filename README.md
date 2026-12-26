@@ -18,6 +18,8 @@
 
 从 [E0 数据准备](experiments/research_1/e0/README.md) 开始。已完成 DoS、seed 42 划分后，按 [E1 训练与拒识对照](experiments/research_1/e1/README.md) 在 A100 上运行四组模型。
 
+已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
+
 ## 在 A100 上重跑研究一历史实验
 
 把 `experiments/research_1/` 和 `data/research_1/dos_seed42/` 同步到服务器代码目录下的对应位置。数据目录包含已有划分的缓存和预处理器，以及 C4 对照报告所需的 C1–C3 指标和权重。它由 Git 忽略，需要单独同步。
