@@ -24,6 +24,8 @@
 
 [E3-2 多约束校准](experiments/research_1/e3_2/README.md) 固定 B1，复用 E3-1 的 C4 结果，比较 K1–K4，检查逐类相对保留约束是否改变验证集选点。
 
+[E4 已知类支持域诊断](experiments/research_1/e4/README.md) 只读取 C4 训练和验证特征，比较中心距离、近邻距离与多中心分群稳定性。
+
 ### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
