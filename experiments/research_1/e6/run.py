@@ -136,8 +136,8 @@ def summarize(path, result, locked):
         lines.append(f"| {row['method']} | {row['family']} | {row['n']} | {row['rejected']} | "
                      + " | ".join(fmt(row[key]) for key in
                                   ("urr", "unknown_pass", "unknown_as_attack", "auroc", "oscr"))+" |")
-    lines += ["", "AUROC/OSCR 的分母为全部已知测试样本与该家族样本的配对。DoS 参照见 E5 "
-              "summary/metrics.csv（全量测试，M0 拒识 83.01%，M2 拒识 93.26%）。",
+    lines += ["", "AUROC/OSCR 的分母为全部已知测试样本与该家族样本的配对。"
+              "DoS 参照见同折 E5 的 summary/metrics.csv（全量测试）。",
               "两个家族样本量小（E0 导出 36 / 11 条），比例为方向性证据，请结合拒识数阅读。",
               "", "各方法在 extra_test（合并）上的判决去向：", ""]
     for name in METHODS:

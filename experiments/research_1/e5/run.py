@@ -349,7 +349,7 @@ def summarize(path, locked, result):
              f" ARI ≥ {ARI_MIN} 且最小簇占比 ≥ {SHARE_MIN} 的值，否则退回单中心。",
              f"- M2：邻居法，距离为到预测类训练样本第 {M} 近邻的欧氏距离（m 依 E4 已知诊断预先固定）。",
              "异常分数为组距离减组半径，越大越异常；全部边界锁定后才读取测试集。"
-             "M0 为锚点，应与 E3-2 K2 选点一致（q=0.97，测试 far≈3.03%，DoS 拒识≈83.01%）。", ""]
+             "M0 为锚点，seed 42 应与 E3-2 K2 选点一致（q=0.97，测试 far≈3.03%，DoS 拒识≈83.01%）。", ""]
 
     def section(title, records, columns):
         lines.extend(["## "+title, "", "| 方法 | "+" | ".join(columns)+" |",
