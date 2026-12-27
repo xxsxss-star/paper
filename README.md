@@ -16,7 +16,9 @@
 
 ## 研究一 TrafficLabelling 68 维实验
 
-从 [E0 数据准备](experiments/research_1/e0/README.md) 开始。已完成 DoS、seed 42 划分后，按 [E1 训练与拒识对照](experiments/research_1/e1/README.md) 在 A100 上运行四组模型。
+当前 [E1 固定 95% 分位数评价](experiments/research_1/e1/README.md) 复用 [E0](experiments/research_1/e0/README.md) 的 DoS、seed 42 划分和原始 C1–C4 权重。运行 `python -u -m experiments.research_1.e1.fixed95`，四组统一用 B4，不训练、不增强采样、不按约束选点。
+
+### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
 
