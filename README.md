@@ -22,6 +22,8 @@
 
 [E3-1 分位数敏感性](experiments/research_1/e3_1/README.md) 复用原始 C4，对 B1、B4 分别评价 0.95 至 0.99 的五档分位数。
 
+[E3-2 多约束校准](experiments/research_1/e3_2/README.md) 固定 B1，复用 E3-1 的 C4 结果，比较 K1–K4，检查逐类相对保留约束是否改变验证集选点。
+
 ### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
