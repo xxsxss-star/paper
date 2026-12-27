@@ -26,6 +26,8 @@
 
 [E4 已知类支持域诊断](experiments/research_1/e4/README.md) 只读取 C4 训练和验证特征，比较中心距离、近邻距离与多中心分群稳定性。
 
+[E5 支持域画法对比](experiments/research_1/e5/README.md) 复用原始 C4，比较单中心、每类多中心与 10NN 局部密度三种画法，统一按 K2 规则在验证集选点，并附远样本标签审计。
+
 ### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
