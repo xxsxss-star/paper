@@ -28,6 +28,8 @@
 
 [E5 支持域画法对比](experiments/research_1/e5/README.md) 复用原始 C4，比较单中心、每类多中心与 10NN 局部密度三种画法，统一按 K2 规则在验证集选点，并附远样本标签审计。
 
+[E6 冻结边界考试](experiments/research_1/e6/README.md) 不重训练、不调参，把 E5 锁定的 M0/M2 边界应用到从未参与任何环节的 Infiltration 与 Heartbleed 补充测试集上，报告分家族拒识结果。
+
 ### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
