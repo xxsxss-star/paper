@@ -20,6 +20,8 @@
 
 [E2 支持域估计消融](experiments/research_1/e2/README.md) 固定原始 C4 和 95% 分位数，在 DoS、seed 42 上比较 B1–B4。
 
+[E3-1 分位数敏感性](experiments/research_1/e3_1/README.md) 复用原始 C4，对 B1、B4 分别评价 0.95 至 0.99 的五档分位数。
+
 ### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
