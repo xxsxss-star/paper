@@ -18,6 +18,8 @@
 
 当前 [E1 固定 95% 分位数评价](experiments/research_1/e1/README.md) 复用 [E0](experiments/research_1/e0/README.md) 的 DoS、seed 42 划分和原始 C1–C4 权重。运行 `python -u -m experiments.research_1.e1.fixed95`，四组统一用 B4，不训练、不增强采样、不按约束选点。
 
+[E2 支持域估计消融](experiments/research_1/e2/README.md) 固定原始 C4 和 95% 分位数，在 DoS、seed 42 上比较 B1–B4。
+
 ### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
