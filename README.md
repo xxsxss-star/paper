@@ -30,6 +30,8 @@
 
 [E6 冻结边界考试](experiments/research_1/e6/README.md) 不重训练、不调参，把 E5 锁定的 M0/M2 边界应用到从未参与任何环节的 Infiltration 与 Heartbleed 补充测试集上，报告分家族拒识结果。
 
+多种子稳健性用 `experiments/research_1/seeds.py`（`fit` / `e5` / `e6` 三个子命令，仅放宽 E0 划分种子，校验逻辑与哈希链不动）。
+
 ### E1 历史诊断（本轮跳过）
 
 已有 E1 的 C4 结果后，可运行 [E1-D2 短流 Bot 诊断](experiments/research_1/e1_d2/README.md)，在相同训练集和验证集上比较 C4 与三种树模型。
