@@ -30,6 +30,8 @@
 
 [E6 冻结边界考试](experiments/research_1/e6/README.md) 不重训练、不调参，把 E5 锁定的 M0/M2 边界应用到从未参与任何环节的 Infiltration 与 Heartbleed 补充测试集上，报告分家族拒识结果。
 
+[E7 置信度基线与近邻两因素对照](experiments/research_1/e7/README.md) 复用 DoS/42 的 C4 和 E5，比较 MSP、全库与类内近邻、全局与逐类阈值，重放 M2 的 K1、K2 校准。
+
 多种子稳健性用 `experiments/research_1/seeds.py`（`fit` / `e5` / `e6` 三个子命令，仅放宽 E0 划分种子，校验逻辑与哈希链不动）。
 
 ### E1 历史诊断（本轮跳过）
