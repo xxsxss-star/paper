@@ -23,11 +23,11 @@ def summary(r):
     return cells
 
 
-def publish(path, results, best, classes):
+def publish(path, results, best, classes, seed=42):
     for name, rows in results.items():
         table(path/(name+".csv"), rows)
     base = results["metrics"][0]
-    lines = ["# E8 · PortScan / 42", "",
+    lines = [f"# E8 · PortScan / {seed}", "",
              f"本折 C4 最佳轮次 {best['epoch']}，验证 Macro-F1 {best['macro_f1']:.6f}。"
              f"已知测试 {base['known_n']:,} 条，正常 {base['n_Normal']:,} 条，PortScan {base['unknown_n']:,} 条。",
              "", "G1 全库全局阈值，G2 类内全局阈值，G3 全库逐类阈值，M2 类内逐类阈值。"

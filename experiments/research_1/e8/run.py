@@ -1,4 +1,4 @@
-"""E8 PortScan / seed 42. Train C4 from scratch and freeze all comparisons."""
+"""E8 PortScan holdout, any split seed. Train C4 from scratch and freeze all comparisons."""
 import argparse
 import os
 from pathlib import Path
@@ -18,8 +18,12 @@ from ..e7 import run as e7
 from ..e7_4 import run as fine
 from . import fold, protocol as p, regression, report
 
-DATA = e1.ROOT/"data/research_1/e0_85_68d/portscan/seed_42"
-OUTPUT = e1.ROOT/"outputs/research_1/e8_68d/portscan/seed_42"
+def fold_paths(seed):
+    return (e1.ROOT/f"data/research_1/e0_85_68d/portscan/seed_{seed}",
+            e1.ROOT/f"outputs/research_1/e8_68d/portscan/seed_{seed}")
+
+
+DATA, OUTPUT = fold_paths(fold.SEED)
 
 
 def fit(path, train, val, classes, device):
@@ -118,7 +122,7 @@ def execute(data, out, device, check=False, fit_only=False):
     e7.require(len(data.classes) == metrics.N and e5.M == 10, "Expected six classes and k=10")
     e7.require(not out.resolve().is_relative_to(data.path.resolve()), "Use separate output")
     cfg = e1.configuration(data, device)
-    cfg.update(classes=list(data.classes), holdout=fold.HOLDOUT, split_seed=fold.SEED, arm="C4")
+    cfg.update(classes=list(data.classes), holdout=fold.HOLDOUT, split_seed=data.seed, arm="C4")
     cfg["extra_sources"] = {str(s.relative_to(e1.ROOT)): sha256(s) for s in
                             [Path(mod.__file__) for mod in (source, metrics, storage, e5, e7, fine,
                                                              e7.fixed, fold, p, regression, report)]
@@ -126,7 +130,7 @@ def execute(data, out, device, check=False, fit_only=False):
     print("Known classes:", data.classes, flush=True)
     train, val = data.load("train"), data.load("validation")
     if check:
-        print("PortScan/42 preflight OK. No PortScan test arrays opened.")
+        print(f"PortScan/{data.seed} preflight OK. No PortScan test arrays opened.")
         return
     fitdir, lock = out/"fit/C4", out/"locked"
     if out.exists() and any(out.iterdir()) and not (fitdir/"complete.json").is_file():
@@ -155,14 +159,15 @@ def execute(data, out, device, check=False, fit_only=False):
     stage(ev, {s: sha256(out/s/"complete.json") for s in ("locked", *e7.SPLITS)},
           lambda path: evaluate(path, out, data.classes))
     stage(out/"summary", sha256(ev/"complete.json"),
-          lambda path: report.publish(path, read(ev/"results.json"), best, data.classes))
+          lambda path: report.publish(path, read(ev/"results.json"), best, data.classes, data.seed))
     print("E8 complete:", out/"summary/report.md")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=DATA)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--seed", type=int, choices=(42, 17, 2026), default=fold.SEED)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--dos-e7", type=Path, default=e7.OUTPUT)
     parser.add_argument("--dos-budgets", type=Path, default=fine.OUTPUT)
     mode = parser.add_mutually_exclusive_group()
@@ -170,6 +175,7 @@ def main():
     mode.add_argument("--fit-only", action="store_true")
     mode.add_argument("--regression-only", action="store_true")
     args = parser.parse_args()
+    default_data, default_output = fold_paths(args.seed)
     os.umask(0o077)
     regression.verify(args.dos_e7, args.dos_budgets)
     if args.regression_only:
@@ -178,4 +184,5 @@ def main():
         raise SystemExit("CUDA unavailable. Check nvidia-smi and .venv.")
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.use_deterministic_algorithms(True)
-    execute(fold.PortFold(args.data), args.output, torch.device("cuda"), args.check, args.fit_only)
+    execute(fold.PortFold(args.data or default_data, args.seed),
+            args.output or default_output, torch.device("cuda"), args.check, args.fit_only)

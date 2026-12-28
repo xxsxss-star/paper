@@ -24,13 +24,13 @@ CLASSES = ("Normal", "DoS", "DDoS", "Brute Force", "Web Attack", "Bot")
 LABELS = {c: (c, 60 if c in CLASSES else 20) for c in (*CLASSES, "PortScan", *fold.EXTRA)}
 
 
-def seal(path):
-    write(path/"complete.json", dict(key="tiny:PortScan:42", sha256=inventory(path)))
+def seal(path, seed=42):
+    write(path/"complete.json", dict(key=f"tiny:PortScan:{seed}", sha256=inventory(path)))
 
 
-def fixture(root):
+def fixture(root, seed=42):
     path = root/"fold"
-    path.mkdir()
+    path.mkdir(parents=True)
     write(path/"feature_names.json", fold.FEATURES)
     write(path/"preprocessor.json", dict(output=fold.FEATURES))
     write(path/"label_mapping.json", dict(holdout="PortScan", extra=fold.EXTRA, known=CLASSES,
@@ -45,9 +45,9 @@ def fixture(root):
         np.savez(path/(s+".npz"), X=x, y=y, file_id=np.zeros_like(y), source_row=ids, group=group,
                  subtype_id=np.where(y == -1, 6, y), overlap_train_after=ids < 0)
         splits[s] = dict(rows=len(y), families={c: 20 for c in (CLASSES if i < 3 else ["PortScan"])})
-    write(path/"split_manifest.json", dict(seed=42, holdout="PortScan", feature_count=68,
+    write(path/"split_manifest.json", dict(seed=seed, holdout="PortScan", feature_count=68,
           files=list(range(8)), source_key="tiny", splits=splits, shared_unique_values={}))
-    seal(path)
+    seal(path, seed)
     return path
 
 
@@ -132,6 +132,16 @@ class TestPortScan(unittest.TestCase):
         self.assertEqual(len(csv_rows(self.out/"locked/main_candidates.csv")), 30)
         self.assertEqual(len(csv_rows(self.out/"locked/budget_candidates.csv")), 2004)
         self.assertTrue((summary/"report.md").is_file())
+
+    def test_split_seed_is_bound_to_the_fold(self):
+        data = fold.PortFold(self.path, seed=42)
+        self.assertEqual((data.seed, data.classes[0]), (42, "Normal"))
+        alt = fixture(self.root/"alt", seed=17)
+        self.assertEqual(fold.PortFold(alt, seed=17).seed, 17)
+        with self.assertRaisesRegex(ValueError, "Expected E0 PortScan/42"):
+            fold.PortFold(alt)
+        with self.assertRaisesRegex(ValueError, "Expected E0 PortScan/17"):
+            fold.PortFold(self.path, seed=17)
 
     def test_wrong_holdout_and_reused_sources(self):
         data = fold.PortFold(self.path)

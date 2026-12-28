@@ -13,7 +13,8 @@ SEED = 42
 
 
 class PortFold(Fold):
-    def __init__(self, path):
+    def __init__(self, path, seed=SEED):
+        self.seed = seed
         self.path = path
         marker = read(path/"complete.json")
         self.identity = sha256(path/"complete.json")
@@ -23,10 +24,10 @@ class PortFold(Fold):
         self.names = read(self.verified("feature_names.json"))
         self.classes = tuple(mapping["known"])
         self.subtypes = mapping["subtypes"]
-        require((m["holdout"], m["seed"], m["feature_count"]) == (HOLDOUT, SEED, 68)
-                and marker["key"] == f"{m['source_key']}:{HOLDOUT}:{SEED}"
+        require((m["holdout"], m["seed"], m["feature_count"]) == (HOLDOUT, seed, 68)
+                and marker["key"] == f"{m['source_key']}:{HOLDOUT}:{seed}"
                 and self.names == FEATURES == read(self.verified("preprocessor.json"))["output"]
-                and len(m["files"]) == 8, "Expected E0 PortScan/42, 68 features")
+                and len(m["files"]) == 8, f"Expected E0 PortScan/{seed}, 68 features")
         require(mapping["holdout"] == HOLDOUT and mapping["unknown"] == -1
                 and self.classes == tuple(c for c in FAMILIES if c != HOLDOUT)
                 and self.classes[0] == "Normal" and tuple(mapping["extra"]) == EXTRA
