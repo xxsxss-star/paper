@@ -34,6 +34,8 @@
 
 [E7-4 同一验证误报预算下的近邻对照](experiments/research_1/e7_4/README.md) 在 CPU 上复用 E7 距离，按五档验证 FAR 上限比较 G1、G2、G3、M2。
 
+[E8 PortScan / 42](experiments/research_1/e8/README.md) 独立训练 C4，比较七组主实验、五档验证误报预算与 M2 双约束校准。在 A100 仓库根目录运行 `bash experiments/research_1/e8/run_a100.sh`。
+
 多种子稳健性用 `experiments/research_1/seeds.py`（`fit` / `e5` / `e6` 三个子命令，仅放宽 E0 划分种子，校验逻辑与哈希链不动）。
 
 ### E1 历史诊断（本轮跳过）
