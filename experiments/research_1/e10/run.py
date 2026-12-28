@@ -22,6 +22,33 @@ SEEDS = (42, 17, 2026)
 FAMILIES = {"dos": "DoS", "portscan": "PortScan", "brute_force": "Brute Force", "ddos": "DDoS"}
 
 
+def resolve_dos(outputs, seed, matches):
+    """Prefer the E7 replay anchor, then the recorded supplement B input."""
+    marker = outputs/"e7_68d/dos/seed_42/locked/complete.json"
+    if seed == 42 and marker.is_file():
+        key = read(marker)["key"]
+        for path, fit, archive in matches:
+            summary = archive/"summary"
+            if ((summary/"complete.json").is_file() and digest(summary) == key["e5_summary"]
+                    and digest(path) == key["e0"] and digest(fit) == key["c4"]):
+                linked(summary, digest(archive/"evaluation"))
+                print("DoS/42 matched E7:", archive, flush=True)
+                return path, fit, archive
+    else:
+        # Supplement A can point at another rerun. Only use the B seed entry.
+        refs = set()
+        for file in (outputs/"supplement_ab").glob("*/sources.json"):
+            entry = read(file).get(str(seed), {})
+            if entry.get("e5") and entry.get("e0"):
+                refs.add((Path(entry["e5"]).resolve(), Path(entry["e0"]).resolve()))
+        selected = [(p, f, a) for p, f, a in matches if (a.resolve(), p.resolve()) in refs]
+        if len(selected) == 1:
+            print(f"DoS/{seed} matched supplement B:", selected[0][2], flush=True)
+            return selected[0]
+    options = "\n".join(f"  {a}  (E0: {p}, C4: {f})" for p, f, a in matches)
+    raise ValueError(f"dos/{seed}: ambiguous frozen archives. Select --e5-root from:\n{options}")
+
+
 def locate(root, slug, seed, e5_root=None):
     """Match by marker hashes, including E5 reruns and alternative E0 roots."""
     outputs, data = [root/p/"research_1" for p in ("outputs", "data")]
@@ -61,8 +88,8 @@ def locate(root, slug, seed, e5_root=None):
             linked(archive/"evaluation", dict(chain, locked=digest(lock)))
         matches.append((path, fit, archive))
     require(matches, f"{slug}/{seed}: missing matching E0, C4 and E5/E8 archive under {root}")
-    require(len({digest(a/"evaluation") for _, _, a in matches}) == 1,
-            f"{slug}/{seed}: ambiguous frozen archives, specify --e5-root with one matching run")
+    if len({digest(a/"evaluation") for _, _, a in matches}) > 1:
+        return resolve_dos(outputs, seed, matches)
     return matches[0]
 
 

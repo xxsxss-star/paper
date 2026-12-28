@@ -17,6 +17,41 @@ from . import run
 
 
 class Sensitivity(unittest.TestCase):
+    def test_rerun_selection(self):
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            outputs = root/"outputs/research_1"
+            def mark(folder, key):
+                folder.mkdir(parents=True, exist_ok=True)
+                write(folder/"complete.json", dict(key=key))
+                return run.digest(folder)
+
+            for suffix in ("", "_rerun"):
+                data = root/"data/research_1"/("e0"+suffix)
+                fit = outputs/("e1"+suffix)/"fit/C4"
+                archive = outputs/("e5_68d"+suffix)/"dos/seed_42"
+                e0 = mark(data, suffix)
+                write(data/"split_manifest.json", dict(holdout="DoS", seed=42))
+                c4 = mark(fit, dict(e0=e0))
+                (fit/"best.pt").touch()
+                lock = mark(archive/"locked", dict(e0=e0, c4=c4, m=10))
+                ev = mark(archive/"evaluation", lock)
+                summary = mark(archive/"summary", ev)
+            with self.assertRaisesRegex(ValueError, "ambiguous frozen archives"):
+                run.locate(root, "dos", 42)
+            source = outputs/"supplement_ab/run"
+            source.mkdir(parents=True)
+            write(source/"sources.json", {"42": dict(e0=str(data), e5=str(archive))})
+            self.assertEqual(run.locate(root, "dos", 42)[2], archive)
+            original = outputs/"e5_68d/dos/seed_42"
+            write(source/"sources.json", {"42": dict(e0=str(data.with_name("e0")), e5=str(original))})
+            mark(outputs/"e7_68d/dos/seed_42/locked", dict(e0=e0, c4=c4, e5_summary=summary))
+            self.assertEqual(run.locate(root, "dos", 42)[2], archive)
+            self.assertEqual(run.locate(root, "dos", 42, original)[2], original)
+            mark(archive/"evaluation", dict(bad=True))
+            with self.assertRaisesRegex(ValueError, "Stage mismatch"):
+                run.locate(root, "dos", 42)
+
     def test_multiblock(self):
         rng = np.random.default_rng(19)
         x = rng.normal(size=(59, 64))
