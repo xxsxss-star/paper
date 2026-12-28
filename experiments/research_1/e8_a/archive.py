@@ -32,7 +32,7 @@ def checked(folder, name):
     return path
 
 
-def inputs(root, budget_root=None):
+def inputs(root, budget_root=None, seed=42):
     lock, ev = root/"locked", root/"evaluation"
     saved = read(checked(lock, "boundaries.json"))
     identity = digest(lock)
@@ -58,8 +58,8 @@ def inputs(root, budget_root=None):
                 read(checked(be, "results.json")))
     fit = root/"fit/C4"
     cfg = read(fit/"complete.json")["key"]
-    require((cfg["holdout"], cfg["split_seed"]) == ("PortScan", 42)
-            and cfg["classes"] == saved["classes"], "Expected E8 PortScan/42")
+    require((cfg["holdout"], cfg["split_seed"]) == ("PortScan", seed)
+            and cfg["classes"] == saved["classes"], f"Expected E8 PortScan/{seed}")
     linked(lock, digest(fit))
     chain = {s: linked(root/s, identity) for s in SPLITS}
     linked(ev, dict(chain, locked=identity))
@@ -104,8 +104,8 @@ def replay(data, m, radii, tag):
     return out
 
 
-def settings(root, family, budget_root=None):
-    classes, main, results, choices, budgets = inputs(root, budget_root)
+def settings(root, family, budget_root=None, seed=42):
+    classes, main, results, choices, budgets = inputs(root, budget_root, seed)
     require(classes == tuple(c for c in FAMILIES if c != family), f"Wrong classes: {family}")
     known, unknown = [load(root, family, s, classes) for s in SPLITS]
     require(not np.intersect1d(known["id"], unknown["id"], assume_unique=True).size, "Split overlap")
