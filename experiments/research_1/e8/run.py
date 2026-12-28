@@ -138,7 +138,7 @@ def execute(data, out, device, check=False, fit_only=False):
     cfg = e1.configuration(data, device)
     cfg.update(classes=list(data.classes), holdout=data.holdout, split_seed=data.seed, arm="C4")
     subtypes = None
-    if data.holdout == "Brute Force":
+    if data.holdout in ("Brute Force", "DDoS"):
         subtypes = {name: data.subtypes.index(name) for name in data.omitted}
         cfg.update(subtypes=subtypes, omitted=data.omitted,
                    test_sizes=[data.manifest["splits"][s]["rows"] for s in e7.SPLITS])
@@ -184,7 +184,7 @@ def execute(data, out, device, check=False, fit_only=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--family", choices=("portscan", "brute_force"), default="portscan")
+    parser.add_argument("--family", choices=("portscan", "brute_force", "ddos"), default="portscan")
     parser.add_argument("--port-e8", type=Path, default=OUTPUT)
     parser.add_argument("--port-cross", type=Path, default=e1.ROOT/"outputs/research_1/e8_a_68d/portscan_cross")
     parser.add_argument("--seed", type=int, choices=(42, 17, 2026), default=fold.SEED)
@@ -198,9 +198,9 @@ def main():
     mode.add_argument("--regression-only", action="store_true")
     args = parser.parse_args()
     default_data, default_output = fold_paths(args.seed, args.family)
-    family = {"brute_force": "Brute Force", "portscan": "PortScan"}[args.family]
+    family = {"brute_force": "Brute Force", "portscan": "PortScan", "ddos": "DDoS"}[args.family]
     os.umask(0o077)
-    if family == "Brute Force":
+    if family in ("Brute Force", "DDoS"):
         from .port_regression import verify
         verify(args.port_e8, args.port_cross)
     else:

@@ -75,10 +75,10 @@ def load(root, family, split, classes):
     path = checked(root/split, split+".npz") if e8 else decisions
     with np.load(path, allow_pickle=False) as z:
         d = {k: z[k] for k in ("y", "pred", "file_id", "source_row", "local", "all")}
-        if family == "Brute Force":
+        if family in ("Brute Force", "DDoS"):
             d["subtype_id"] = z["subtype_id"]
     sizes = (read(root/"fit/C4/complete.json")["key"]["test_sizes"]
-             if family == "Brute Force" else SIZES[family])
+             if family in ("Brute Force", "DDoS") else SIZES[family])
     n = sizes[SPLITS.index(split)]
     require(all(v.shape == (n,) for v in d.values()), f"Wrong dimensions: {path}")
     y, pred = d["y"], d["pred"]
@@ -95,7 +95,7 @@ def load(root, family, split, classes):
     with np.load(decisions, allow_pickle=False) as z:
         if e8:
             keys = ["file_id", "source_row", "pred", "y"]
-            if family == "Brute Force":
+            if family in ("Brute Force", "DDoS"):
                 keys.append("subtype_id")
             for k in keys:
                 require(np.array_equal(z[k], d[k]), f"E8 misaligned: {k}")
