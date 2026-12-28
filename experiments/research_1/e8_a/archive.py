@@ -32,7 +32,7 @@ def checked(folder, name):
     return path
 
 
-def inputs(root, budget_root=None, seed=42):
+def inputs(root, budget_root=None, seed=42, family="PortScan"):
     lock, ev = root/"locked", root/"evaluation"
     saved = read(checked(lock, "boundaries.json"))
     identity = digest(lock)
@@ -58,8 +58,8 @@ def inputs(root, budget_root=None, seed=42):
                 read(checked(be, "results.json")))
     fit = root/"fit/C4"
     cfg = read(fit/"complete.json")["key"]
-    require((cfg["holdout"], cfg["split_seed"]) == ("PortScan", seed)
-            and cfg["classes"] == saved["classes"], f"Expected E8 PortScan/{seed}")
+    require((cfg["holdout"], cfg["split_seed"]) == (family, seed)
+            and cfg["classes"] == saved["classes"], f"Expected E8 {family}/{seed}")
     linked(lock, digest(fit))
     chain = {s: linked(root/s, identity) for s in SPLITS}
     linked(ev, dict(chain, locked=identity))
@@ -69,13 +69,17 @@ def inputs(root, budget_root=None, seed=42):
 
 
 def load(root, family, split, classes):
-    port = family == "PortScan"
+    e8 = family != "DoS"
     name = split+"_decisions.npz"
     decisions = checked(root/"evaluation", name)
-    path = checked(root/split, split+".npz") if port else decisions
+    path = checked(root/split, split+".npz") if e8 else decisions
     with np.load(path, allow_pickle=False) as z:
         d = {k: z[k] for k in ("y", "pred", "file_id", "source_row", "local", "all")}
-    n = SIZES[family][SPLITS.index(split)]
+        if family == "Brute Force":
+            d["subtype_id"] = z["subtype_id"]
+    sizes = (read(root/"fit/C4/complete.json")["key"]["test_sizes"]
+             if family == "Brute Force" else SIZES[family])
+    n = sizes[SPLITS.index(split)]
     require(all(v.shape == (n,) for v in d.values()), f"Wrong dimensions: {path}")
     y, pred = d["y"], d["pred"]
     require(y.dtype.kind == "i" and pred.dtype.kind in "iu" and np.all((pred >= 0) & (pred < len(classes)))
@@ -89,8 +93,11 @@ def load(root, family, split, classes):
     for k in ("all", "local"):
         require(np.all(np.isfinite(d[k]) & (d[k] >= 0)), f"Bad distance: {path}/{k}")
     with np.load(decisions, allow_pickle=False) as z:
-        if port:
-            for k in ("file_id", "source_row", "pred", "y"):
+        if e8:
+            keys = ["file_id", "source_row", "pred", "y"]
+            if family == "Brute Force":
+                keys.append("subtype_id")
+            for k in keys:
                 require(np.array_equal(z[k], d[k]), f"E8 misaligned: {k}")
         d["stored"] = {k: z[k] for k in z.files if k.endswith("_out")}
     return d
@@ -105,7 +112,7 @@ def replay(data, m, radii, tag):
 
 
 def settings(root, family, budget_root=None, seed=42):
-    classes, main, results, choices, budgets = inputs(root, budget_root, seed)
+    classes, main, results, choices, budgets = inputs(root, budget_root, seed, family)
     require(classes == tuple(c for c in FAMILIES if c != family), f"Wrong classes: {family}")
     known, unknown = [load(root, family, s, classes) for s in SPLITS]
     require(not np.intersect1d(known["id"], unknown["id"], assume_unique=True).size, "Split overlap")
@@ -125,7 +132,7 @@ def settings(root, family, budget_root=None, seed=42):
             if m in ("G1", "G2"):
                 require(np.all(radii == radii[0]), "Expected global radius")
             tag = m+"_out" if b is None else (
-                f"budget_{round(1000*b)}_{m}_out" if family == "PortScan" else None)
+                f"budget_{round(1000*b)}_{m}_out" if family != "DoS" else None)
             ko[m], uo[m] = [replay(d, m, radii, tag) for d in (known, unknown)]
             y = known["y"]
             counts = dict(pass_n=(uo[m] == 0).sum(), reject_n=(uo[m] < 0).sum(),

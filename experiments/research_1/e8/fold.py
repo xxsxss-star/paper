@@ -1,4 +1,4 @@
-"""Guard the PortScan fold without modifying the frozen DoS modules."""
+"""Guard an E8 holdout without modifying the frozen DoS modules."""
 from collections import Counter
 
 import numpy as np
@@ -12,8 +12,9 @@ HOLDOUT = "PortScan"
 SEED = 42
 
 
-class PortFold(Fold):
-    def __init__(self, path, seed=SEED):
+class HoldoutFold(Fold):
+    def __init__(self, path, seed=SEED, holdout=HOLDOUT):
+        self.holdout = holdout
         self.seed = seed
         self.path = path
         marker = read(path/"complete.json")
@@ -24,12 +25,12 @@ class PortFold(Fold):
         self.names = read(self.verified("feature_names.json"))
         self.classes = tuple(mapping["known"])
         self.subtypes = mapping["subtypes"]
-        require((m["holdout"], m["seed"], m["feature_count"]) == (HOLDOUT, seed, 68)
-                and marker["key"] == f"{m['source_key']}:{HOLDOUT}:{seed}"
+        require((m["holdout"], m["seed"], m["feature_count"]) == (holdout, seed, 68)
+                and marker["key"] == f"{m['source_key']}:{holdout}:{seed}"
                 and self.names == FEATURES == read(self.verified("preprocessor.json"))["output"]
-                and len(m["files"]) == 8, f"Expected E0 PortScan/{seed}, 68 features")
-        require(mapping["holdout"] == HOLDOUT and mapping["unknown"] == -1
-                and self.classes == tuple(c for c in FAMILIES if c != HOLDOUT)
+                and len(m["files"]) == 8, f"Expected E0 {holdout}/{seed}, 68 features")
+        require(mapping["holdout"] == holdout and mapping["unknown"] == -1
+                and self.classes == tuple(c for c in FAMILIES if c != holdout)
                 and self.classes[0] == "Normal" and tuple(mapping["extra"]) == EXTRA
                 and sorted(self.subtypes) == sorted(LABELS), "Incorrect E0 label mapping")
         sizes = Counter()
@@ -43,13 +44,14 @@ class PortFold(Fold):
                     and sum(counts.values()) == splits[s]["rows"], f"Bad known manifest: {s}")
             total.update(counts)
         require(total == {c: sizes[c] for c in self.classes}
-                and splits["unknown_test"]["families"] == {HOLDOUT: sizes[HOLDOUT]}
-                and splits["unknown_test"]["rows"] == sizes[HOLDOUT]
+                and splits["unknown_test"]["families"] == {holdout: sizes[holdout]}
+                and splits["unknown_test"]["rows"] == sizes[holdout]
                 and splits["extra_test"]["families"] == {c: sizes[c] for c in EXTRA}
                 and splits["extra_test"]["rows"] == sum(sizes[c] for c in EXTRA),
                 "Incorrect holdout or family counts")
         require(all(not row["before"] for row in m["shared_unique_values"].values()),
                 "Known duplicate group leakage")
+        self.omitted = {k: n for k, (c, n) in LABELS.items() if c == holdout}
         self.ids = {}
         self.groups = {}
 
@@ -68,11 +70,15 @@ class PortFold(Fold):
                 and sub.dtype.kind in "iu" and np.all((sub >= 0) & (sub < len(self.subtypes))),
                 f"Malformed E0 split {name}")
         lookup = {c: i for i, c in enumerate(self.classes)}
-        lookup[HOLDOUT] = -1
+        lookup[self.holdout] = -1
         truth = np.array([lookup.get(LABELS[s][0], -2) for s in self.subtypes])
         require(np.array_equal(y, truth[sub]) and
                 all(int((y == lookup[c]).sum()) == v for c, v in spec["families"].items()),
                 f"Label leakage or count mismatch in {name}")
+        if name == "unknown_test":
+            for label, count in self.omitted.items():
+                require(int((sub == self.subtypes.index(label)).sum()) == count,
+                        f"Incorrect holdout subtype count: {label}")
         if name != "train":
             require(data["overlap_train_after"].dtype == np.bool_, "Invalid overlap mask")
         f, r = data["file_id"], data["source_row"]
@@ -95,3 +101,7 @@ class PortFold(Fold):
             self.groups[name] = unique
         print(f"Verified {name}: {n:,}", flush=True)
         return data
+
+
+# Compatibility with the original PortScan entry point.
+PortFold = HoldoutFold

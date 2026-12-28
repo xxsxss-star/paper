@@ -1,5 +1,7 @@
 # E8 · PortScan 留出
 
+[Brute Force 联合留出与双向重放的 A100 运行说明](BRUTE_FORCE.md)
+
 PortScan 全部 158,930 条留作未知测试，已知类按 E0 映射为 Normal、DoS、DDoS、Brute Force、Web Attack、Bot。Infiltration 与 Heartbleed 单独隔离，不打开 extra_test 数组。使用一张 CUDA GPU 和原实验虚拟环境。seed 42 首批完成后，可用 SEED=17 或 2026 复跑其余划分；SEED 只切换已知集划分，模型训练种子始终为 42。
 
 ## A100 启动

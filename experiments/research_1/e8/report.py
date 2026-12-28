@@ -23,15 +23,15 @@ def summary(r):
     return cells
 
 
-def publish(path, results, best, classes, seed=42):
+def publish(path, results, best, classes, seed=42, family="PortScan"):
     for name, rows in results.items():
         table(path/(name+".csv"), rows)
     base = results["metrics"][0]
-    lines = [f"# E8 · PortScan / {seed}", "",
+    lines = [f"# E8 · {family} / {seed}", "",
              f"本折 C4 最佳轮次 {best['epoch']}，验证 Macro-F1 {best['macro_f1']:.6f}。"
-             f"已知测试 {base['known_n']:,} 条，正常 {base['n_Normal']:,} 条，PortScan {base['unknown_n']:,} 条。",
+             f"已知测试 {base['known_n']:,} 条，正常 {base['n_Normal']:,} 条，{family} {base['unknown_n']:,} 条。",
              "", "G1 全库全局阈值，G2 类内全局阈值，G3 全库逐类阈值，M2 类内逐类阈值。"
-             "已知攻击漏放统计真实已知攻击中被放行为正常的条数。末三列仅统计 PortScan。",
+             f"已知攻击漏放统计真实已知攻击中被放行为正常的条数。末三列仅统计 {family}。",
              "", "## 原五档主实验"]
     headers = ["q", "验证 FAR", "验证 KRR", "测试 FAR", "测试 KRR", "正确接纳率", "已知攻击漏放",
                "最低 CAR", "限制类", "拒识", "误认攻击", "正常放行"]
@@ -69,6 +69,12 @@ def publish(path, results, best, classes, seed=42):
             classes_table.append([label, r["method"], *[f"{r['correct_n_'+c]:,}（{pct(r,'car_'+c)}）"
                                                         for c in classes]])
     md(lines, ["设置", "方法", *[f"{c} / {base['n_'+c]:,}" for c in classes]], classes_table)
+    if "subtypes" in results:
+        lines += ["", "## 留出子型", "", "子型共享全折工作点，比例分母为各子型全部流量。五档预算明细见 subtypes.csv。"]
+        md(lines, ["设置", "方法", "子型", "分母", "拒识", "误认攻击", "正常放行"],
+           [[r["setting"], r["method"], r["subtype"], r["n"],
+             *[f"{r[k]:,}（{r[k]/r['n']:.4%}）" for k in ("reject_n", "as_attack_n", "pass_n")]]
+            for r in results["subtypes"] if r["setting"] in ("main", "K1", "K2")])
     lines += ["", "## 不可行设置", "", *(missing or ["无"]), "",
               "无可行点时仅展示最近验证候选，无测试指标。单折结果不代表其他家族或其他划分。"]
     (path/"report.md").write_text("\n".join(lines)+"\n", encoding="utf-8")

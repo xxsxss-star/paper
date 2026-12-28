@@ -1,1 +1,1 @@
-"""E8: independently trained PortScan/42 fold."""
+"""E8: independently trained PortScan and Brute Force holdouts."""

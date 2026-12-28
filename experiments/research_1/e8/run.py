@@ -1,4 +1,4 @@
-"""E8 PortScan holdout, any split seed. Train C4 from scratch and freeze all comparisons."""
+"""E8 family holdout, any split seed. Train C4 from scratch and freeze all comparisons."""
 import argparse
 import os
 from pathlib import Path
@@ -18,9 +18,10 @@ from ..e7 import run as e7
 from ..e7_4 import run as fine
 from . import fold, protocol as p, regression, report
 
-def fold_paths(seed):
-    return (e1.ROOT/f"data/research_1/e0_85_68d/portscan/seed_{seed}",
-            e1.ROOT/f"outputs/research_1/e8_68d/portscan/seed_{seed}")
+
+def fold_paths(seed, slug="portscan"):
+    return (e1.ROOT/f"data/research_1/e0_85_68d/{slug}/seed_{seed}",
+            e1.ROOT/f"outputs/research_1/e8_68d/{slug}/seed_{seed}")
 
 
 DATA, OUTPUT = fold_paths(fold.SEED)
@@ -76,7 +77,7 @@ def freeze(path, data, model, best, device, bank):
     print("Locked all methods and budgets before test access.", flush=True)
 
 
-def evaluate(path, out, classes):
+def evaluate(path, out, classes, subtypes=None):
     locked = read(out/"locked/boundaries.json")
     batches = []
     for s in e7.SPLITS:
@@ -95,6 +96,19 @@ def evaluate(path, out, classes):
             if ko is not None:
                 m = row["method"]
                 outputs[m] = uo
+                if subtypes:
+                    setting = (f"{budget:.1%}" if budget is not None else
+                               row["rule"] if prefix else "main")
+                    parts = []
+                    for name, index in subtypes.items():
+                        part = uo[unknown["subtype_id"] == index]
+                        parts.append(dict(
+                            setting=setting, method=m, subtype=name, n=len(part), q=row["q"],
+                            reject_n=int((part < 0).sum()), pass_n=int((part == 0).sum()),
+                            as_attack_n=int((part > 0).sum()), **metrics.unknown_rates(part)))
+                    for field in ("unknown_n", "reject_n", "pass_n", "as_attack_n"):
+                        e7.require(sum(r[field] for r in parts) == row[field], "Subtype mismatch: "+field)
+                    results.setdefault("subtypes", []).extend(parts)
                 tag = prefix + m + ("_"+row["rule"] if prefix == "policy_" else "") + "_out"
                 for d, arr in zip(decisions, (ko, uo)):
                     d[tag] = arr
@@ -122,7 +136,12 @@ def execute(data, out, device, check=False, fit_only=False):
     e7.require(len(data.classes) == metrics.N and e5.M == 10, "Expected six classes and k=10")
     e7.require(not out.resolve().is_relative_to(data.path.resolve()), "Use separate output")
     cfg = e1.configuration(data, device)
-    cfg.update(classes=list(data.classes), holdout=fold.HOLDOUT, split_seed=data.seed, arm="C4")
+    cfg.update(classes=list(data.classes), holdout=data.holdout, split_seed=data.seed, arm="C4")
+    subtypes = None
+    if data.holdout == "Brute Force":
+        subtypes = {name: data.subtypes.index(name) for name in data.omitted}
+        cfg.update(subtypes=subtypes, omitted=data.omitted,
+                   test_sizes=[data.manifest["splits"][s]["rows"] for s in e7.SPLITS])
     cfg["extra_sources"] = {str(s.relative_to(e1.ROOT)): sha256(s) for s in
                             [Path(mod.__file__) for mod in (source, metrics, storage, e5, e7, fine,
                                                              e7.fixed, fold, p, regression, report)]
@@ -130,7 +149,7 @@ def execute(data, out, device, check=False, fit_only=False):
     print("Known classes:", data.classes, flush=True)
     train, val = data.load("train"), data.load("validation")
     if check:
-        print(f"PortScan/{data.seed} preflight OK. No PortScan test arrays opened.")
+        print(f"{data.holdout}/{data.seed} preflight OK. No holdout test arrays opened.")
         return
     fitdir, lock = out/"fit/C4", out/"locked"
     if out.exists() and any(out.iterdir()) and not (fitdir/"complete.json").is_file():
@@ -157,14 +176,17 @@ def execute(data, out, device, check=False, fit_only=False):
     del bank
     ev = out/"evaluation"
     stage(ev, {s: sha256(out/s/"complete.json") for s in ("locked", *e7.SPLITS)},
-          lambda path: evaluate(path, out, data.classes))
+          lambda path: evaluate(path, out, data.classes, subtypes))
     stage(out/"summary", sha256(ev/"complete.json"),
-          lambda path: report.publish(path, read(ev/"results.json"), best, data.classes, data.seed))
+          lambda path: report.publish(path, read(ev/"results.json"), best, data.classes, data.seed, data.holdout))
     print("E8 complete:", out/"summary/report.md")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--family", choices=("portscan", "brute_force"), default="portscan")
+    parser.add_argument("--port-e8", type=Path, default=OUTPUT)
+    parser.add_argument("--port-cross", type=Path, default=e1.ROOT/"outputs/research_1/e8_a_68d/portscan_cross")
     parser.add_argument("--seed", type=int, choices=(42, 17, 2026), default=fold.SEED)
     parser.add_argument("--data", type=Path)
     parser.add_argument("--output", type=Path)
@@ -175,14 +197,19 @@ def main():
     mode.add_argument("--fit-only", action="store_true")
     mode.add_argument("--regression-only", action="store_true")
     args = parser.parse_args()
-    default_data, default_output = fold_paths(args.seed)
+    default_data, default_output = fold_paths(args.seed, args.family)
+    family = {"brute_force": "Brute Force", "portscan": "PortScan"}[args.family]
     os.umask(0o077)
-    regression.verify(args.dos_e7, args.dos_budgets)
+    if family == "Brute Force":
+        from .port_regression import verify
+        verify(args.port_e8, args.port_cross)
+    else:
+        regression.verify(args.dos_e7, args.dos_budgets)
     if args.regression_only:
         return
     if not torch.cuda.is_available():
         raise SystemExit("CUDA unavailable. Check nvidia-smi and .venv.")
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.use_deterministic_algorithms(True)
-    execute(fold.PortFold(args.data or default_data, args.seed),
+    execute(fold.HoldoutFold(args.data or default_data, args.seed, family),
             args.output or default_output, torch.device("cuda"), args.check, args.fit_only)

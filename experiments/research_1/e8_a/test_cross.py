@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 import numpy as np
 
 from . import cross
-from ..e8 import fold, run, test_e8
+from ..e8 import fold, run, test_e8, port_regression
 
 
 class Cross(unittest.TestCase):
@@ -49,6 +49,7 @@ class Cross(unittest.TestCase):
             self.assertFalse(out.exists())
             cross.execute(*args)
             cross.execute(*args)
+            port_regression.verify(root/"e8/seed_42", out)
             ElementTree.parse(out/"cdf.svg")
             with (out/"matrix.csv").open() as f:
                 rows = [r for r in csv.DictReader(f) if r["setting"] == "main" and r["subset"] == "all"]
